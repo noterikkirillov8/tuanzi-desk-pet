@@ -1,13 +1,14 @@
 """Tuanzi Guide. Direct exact commands and reviewed suggestions."""
 from pathlib import Path
 import sys, time, math, subprocess
-from . import commands
+from . import commands, tasks
+from .runner import Run
 import threading
 from PyQt6.QtCore import Qt,QRectF,QPoint,QPointF,QTimer,QEvent,QUrl
 from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence,QDesktopServices
 from PyQt6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QDialog,
                              QLineEdit,QPlainTextEdit,QStackedWidget,QCheckBox,QMessageBox,QSizePolicy)
-from .engine import (GuideError,labels,native,offline,pressable,prompt,parse_answer,recheck,
+from .engine import (norm,GuideError,labels,native,offline,pressable,prompt,parse_answer,recheck,
                      equivalent,SENSITIVE,describe_local,explain_prompt,parse_explanation)
 from .tea import Tea
 from .widgets import (STYLE,Dispatcher,Pointer,Connections,Review,Handoff,divider,label,button)
@@ -101,7 +102,7 @@ class Guide(QWidget):
         super().__init__(None, Qt.WindowType.Window|Qt.WindowType.WindowStaysOnTopHint|
                          Qt.WindowType.WindowCloseButtonHint|Qt.WindowType.WindowTitleHint|
                          Qt.WindowType.CustomizeWindowHint)
-        self.setWindowTitle("Tuanzi Guide 0.3   ·   团子")
+        self.setWindowTitle("Tuanzi Guide 0.4   ·   团子")
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setStyleSheet(STYLE)
         self.setFixedSize(376,495)
@@ -109,6 +110,8 @@ class Guide(QWidget):
         self.jobs=Dispatcher(self)
         self.service='offline'
         self.accounts={}
+        self.task_ai=False
+        self.task=None
         self.direct=True
         self.window=None
         self.goal_cache={True:EXAMPLE,False:''}
@@ -230,7 +233,7 @@ class Guide(QWidget):
         self.source.setText('Choose window…')
         self.source_name.setText('Automatic   /   Active app')
         self.source_name.setToolTip('Name an open app or use the front window.')
-        self.entry.setPlaceholderText('Click Stopwatch in Clock\nStart a timer for 3 mins')
+        self.entry.setPlaceholderText('Open Clock then click Stopwatch\nStart a timer for 3 mins')
         self.entry.clear()
         self.reset()
         self.position_pair()
@@ -268,17 +271,18 @@ class Guide(QWidget):
     def run_command(self,describe):
         goal=self.goal
         if not describe:
-            bundle=commands.launch_target(goal)
-            if bundle:
-                if subprocess.run(['/usr/bin/open','-b',bundle],timeout=4).returncode:
-                    raise GuideError('Couldn’t open that app.')
-                self.entry.selectAll()
-                self.explain('APP OPENED',goal,'Ready for another command.')
-                self.pet.core.jump()
+            if norm(goal) in ('stop timer','cancel timer','stop the timer','cancel the timer') and self.timer_clock.isActive():
+                self.cancel_timer()
                 return
-            seconds=commands.duration(goal)
-            if seconds:
-                self.countdown(seconds)
+            if not any(x in goal.lower() for x in (' then ',' and ','click ','press ','type ','open ','search ','play ','watch ')):
+                seconds=commands.duration(goal)
+                if seconds:
+                    self.countdown(seconds)
+                    return
+            apps=tasks.applications()
+            plan=tasks.local_plan(goal,apps)
+            if plan or (self.task_ai and self.service not in ('offline','handoff')):
+                Run(self,apps,plan).start()
                 return
         self.busy('Looking for the app','Checking local controls.')
         access=native('permissions')
@@ -322,7 +326,7 @@ class Guide(QWidget):
         dlg=Connections(self)
         if dlg.exec():
             self.provider.setText(PROVIDERS[self.service][0]+'  ▾')
-            self.privacy.setText('Offline' if self.service=='offline' else 'Review first')
+            self.privacy.setText('Offline' if self.service=='offline' else 'AI tasks on' if self.task_ai else 'Review first')
             self.reset()
         dlg.key.clear()
         dlg.deleteLater()
@@ -428,6 +432,7 @@ class Guide(QWidget):
         self.second.setVisible(bool(secondary))
     def reset(self,note=''):
         self.cancel.set()
+        self.task=None
         self.cancel=threading.Event()
         self.step+=1
         self.watch.stop()
@@ -443,6 +448,7 @@ class Guide(QWidget):
         self.selected=None
         self.goal=''
         self.connect_btn.setEnabled(True)
+        self.mode.setEnabled(True)
         self.source.setEnabled(True)
         self.describe.setEnabled(True)
         self.provider.setEnabled(True)
@@ -452,7 +458,8 @@ class Guide(QWidget):
             self.source_name.setText('Automatic   /   Active app')
             self.mode.setText('Tea shop')
             self.action('Do it','')
-            self.explain('READY','What should I do?',note or 'Name an app and a button, or set a timer. Press Return to run.')
+            hint='Describe your task. Return runs it. Stop cancels the next step.' if self.task_ai else 'Press Return to run. For complex requests, enable AI tasks in Connections.'
+            self.explain('READY','What should I do?',note or hint)
         elif self.window:
             self.action('Find on screen','Switch window')
             self.explain('SELECTED WINDOW','Find a control',note or 'Enter a visible label, or use Connections for an AI suggestion. Each press needs your approval.')
@@ -489,6 +496,7 @@ class Guide(QWidget):
         self.jobs.run(work,done)
     def busy(self,title,info):
         self.scanning=True
+        self.mode.setEnabled(False)
         self.source.setEnabled(False)
         self.describe.setEnabled(False)
         self.connect_btn.setEnabled(False)
@@ -719,6 +727,9 @@ class Guide(QWidget):
                 self.watch.stop()
                 def sent():
                     if serial==self.step:
+                        if self.task:
+                            self.task.pressed(it)
+                            return
                         self.reset()
                         self.entry.selectAll()
                         self.explain('ONE PRESS SENT',it.text,'Pressed in '+spec['owner']+'. Ready for your next command.')

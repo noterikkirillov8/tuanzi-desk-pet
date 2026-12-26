@@ -48,12 +48,12 @@ def cli_status():
     except (OSError, subprocess.TimeoutExpired, GuideError):
         return "Check the official Codex CLI installation."
 
-def codex(prompt,cancel):
+def codex(prompt,cancel,schema_def=SCHEMA):
     if cli_status()!='ChatGPT signed in':
         raise GuideError("Run codex login and select ChatGPT. No API key fallback.")
     with tempfile.TemporaryDirectory(prefix='tuanzi-labels-') as tmp:
         schema=Path(tmp)/'schema.json'
-        schema.write_text(json.dumps(SCHEMA))
+        schema.write_text(json.dumps(schema_def))
         args=[codex_path(),'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
               '--sandbox','read-only','--color','never','--output-schema',str(schema),
               '-c','web_search="disabled"','-c','model_reasoning_effort="low"',
@@ -108,11 +108,11 @@ def installed():
     return {m['name']:('cloud' if m.get('remote_host') or m.get('remote_model') or 'cloud' in m['name'] else 'local')
             for m in data.get('models',[]) if m.get('name')}
 
-def generate(service,model,key,prompt,cancel):
+def generate(service,model,key,prompt,cancel,schema_def=SCHEMA):
     if cancel.is_set():
         raise GuideError('Stopped.')
     if service=='codex':
-        return codex(prompt,cancel)
+        return codex(prompt,cancel,schema_def)
     if service in ('claude','gemini') and not key:
         raise GuideError('Enter an API key in Connections.')
     if service=='claude':
@@ -132,6 +132,6 @@ def generate(service,model,key,prompt,cancel):
         payload={"model":model,"messages":[{"role":"user","content":prompt}],"stream":False,
                  "options":{"temperature":0,"num_predict":600},"think":False}
         if location=='local':
-            payload["format"]=SCHEMA
+            payload["format"]=schema_def
         return request("http://127.0.0.1:11434/api/chat",payload)['message']['content']
     raise GuideError('Choose a connection.')

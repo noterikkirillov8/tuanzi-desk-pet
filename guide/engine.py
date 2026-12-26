@@ -97,6 +97,7 @@ class Label:
     text:str
     box:tuple
     confidence:float=1.0
+    selected:bool|None=None
 
     def rect(self, bounds):
         x,y,w,h=bounds
@@ -113,7 +114,7 @@ def labels(result):
         s=item['text'].strip()
         a,b,w,h=item['box']
         if s and 0<=a<1 and 0<=b<1 and 0<w<=1.001-a and 0<h<=1.001-b:
-            out.append(Label(len(out)+1,s,tuple(item['box']),item['confidence']))
+            out.append(Label(len(out)+1,s,tuple(item['box']),item['confidence'],item.get('selected')))
     return out
 
 def offline(goal,items,demo=False):

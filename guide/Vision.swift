@@ -97,7 +97,7 @@ func node(_ e:AXUIElement,_ attr:String)->AXUIElement? {
 func normalized(_ text:String)->String {
     text.folding(options:[.caseInsensitive,.widthInsensitive],locale:nil).filter { !$0.isWhitespace }
 }
-let pressRoles:Set<String> = ["AXButton","AXRadioButton","AXCheckBox","AXTab","AXPopUpButton"]
+let pressRoles:Set<String> = ["AXButton","AXRadioButton","AXCheckBox","AXTab","AXPopUpButton","AXLink","AXMenuButton","AXDisclosureTriangle"]
 func controlName(_ element:AXUIElement) -> String {
     (value(element,kAXTitleAttribute) as? String).flatMap{$0.isEmpty ? nil:$0}
         ?? (value(element,kAXDescriptionAttribute) as? String ?? "")
@@ -137,7 +137,11 @@ func controls(_ w:Object) -> [Object] {
                 guard let item=hit else {break}
                 if CFEqual(e,item) {
                     let box=[(r.minX-win.minX)/win.width,(r.minY-win.minY)/win.height,r.width/win.width,r.height/win.height]
-                    result.append(["text":name,"box":box,"confidence":1.0])
+                    var item:Object=["text":name,"box":box,"confidence":1.0]
+                    if ["AXRadioButton","AXCheckBox","AXTab"].contains(role),let state=value(e,kAXValueAttribute) as? NSNumber {
+                        item["selected"]=state.boolValue
+                    }
+                    result.append(item)
                     break
                 }
                 hit=node(item,kAXParentAttribute)
@@ -192,6 +196,32 @@ func perform(_ req:Object)throws->Object {
     case "requestScreen": return ["granted":CGRequestScreenCaptureAccess()]
     case "requestControl":
         return ["granted":AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary)]
+    case "type","scroll":
+        let w=try current(req,strict:true)
+        guard let pid=w["pid"] as? Int,NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid),
+              AXIsProcessTrusted(),let arg=req["argument"] as? String else {throw Failure("Keep the destination app in front.")}
+        let app=AXUIElementCreateApplication(pid_t(pid))
+        guard let win=node(app,kAXFocusedWindowAttribute),let r=frame(win),
+              matches(numbers(r),w["bounds"] as? [Double] ?? []) else {throw Failure("The focused window changed.")}
+        if req["op"] as? String=="scroll" {
+            guard ["up","down"].contains(arg),
+                  let ev=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:arg=="up" ? 480 : -480,wheel2:0,wheel3:0) else {throw Failure("Cannot scroll this window.")}
+            ev.location=CGPoint(x:r.midX,y:r.midY)
+            ev.postToPid(pid_t(pid))
+            return ["sent":true]
+        }
+        guard let field=node(app,kAXFocusedUIElementAttribute),
+              let role=value(field,kAXRoleAttribute) as? String, ["AXTextArea","AXTextField","AXComboBox"].contains(role),
+              let host=node(field,kAXWindowAttribute),CFEqual(host,win),
+              (value(field,kAXSubroleAttribute) as? String) != "AXSecureTextField",
+              (value(field,"AXProtectedContent") as? Bool) != true,
+              value(field,kAXValueAttribute) as? String == "",
+              !arg.isEmpty,arg.count<=240,arg.rangeOfCharacter(from:.controlCharacters)==nil else {
+            throw Failure("Focus an empty, editable non-password field first. Nothing was replaced.")
+        }
+        guard AXUIElementSetAttributeValue(field,kAXValueAttribute as CFString,arg as CFString) == .success,
+              value(field,kAXValueAttribute) as? String == arg else {throw Failure("Couldn’t verify the text. Check the field.")}
+        return ["typed":true]
     case "front":
         let w=try current(req)
         guard let pid=w["pid"] as? Int, let app=NSRunningApplication(processIdentifier:pid_t(pid)) else {throw Failure("Open the app first.")}

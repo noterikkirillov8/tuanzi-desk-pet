@@ -4,7 +4,7 @@ import threading
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer, QPoint, QPointF, QRectF, QRect, pyqtSignal, QObject
 from PyQt6.QtGui import QPainter, QPen, QColor, QPixmap, QFont, QPalette, QGuiApplication
-from PyQt6.QtWidgets import (QWidget,QLabel,QPushButton,QHBoxLayout,QVBoxLayout,QApplication,QDialog,
+from PyQt6.QtWidgets import (QCheckBox,QWidget,QLabel,QPushButton,QHBoxLayout,QVBoxLayout,QApplication,QDialog,
                              QLineEdit,QPlainTextEdit,QComboBox,QListWidget,QListWidgetItem,QFrame)
 from .providers import PROVIDERS, cli_status, installed
 from .engine import GuideError, shareable, prompt, parse_answer, explain_prompt, parse_explanation
@@ -101,6 +101,11 @@ class Connections(QDialog):
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText("API key for this session")
         v.addWidget(self.key)
+        self.task_ai=QCheckBox('Run multi-step AI tasks')
+        self.task_ai.setChecked(host.task_ai)
+        v.addWidget(self.task_ai)
+        self.disclosure=label('For this session, send your task, app name and filtered button labels to this provider after each step. No screenshots. Avoid private windows.','sub',True)
+        v.addWidget(self.disclosure)
         self.status=label('','accent',True)
         v.addWidget(self.status)
         v.addWidget(divider())
@@ -114,6 +119,8 @@ class Connections(QDialog):
         self.refresh()
     def refresh(self):
         service=self.options.currentData()
+        self.task_ai.setVisible(service not in ('offline','handoff'))
+        self.disclosure.setVisible(service not in ('offline','handoff'))
         self.description.setText(PROVIDERS[service][2])
         self.model.clear()
         model,key=self.host.accounts.get(service,(PROVIDERS[service][1],''))
@@ -149,6 +156,7 @@ class Connections(QDialog):
             self.status.setText("Key cleared. Enter one to use this connection.")
             return
         self.host.accounts[k]=(m,key)
+        self.host.task_ai=self.task_ai.isChecked() and k not in ('offline','handoff')
         self.host.service=k
         self.accept()
 
