@@ -1,8 +1,7 @@
 """An offline practice window. It never places an order or exposes its layout to the planner."""
 import random
-import base64
-from PyQt6.QtCore import Qt, QRectF, QPointF, QBuffer, QIODevice, pyqtSignal, QPoint
-from PyQt6.QtGui import QPainter, QColor, QPen, QPainterPath, QFont, QPixmap, QPolygonF
+from PyQt6.QtCore import Qt, QRectF, QPointF, pyqtSignal, QPoint
+from PyQt6.QtGui import QPainter, QColor, QPen, QPainterPath, QFont, QPolygonF
 from PyQt6.QtWidgets import (QWidget, QLabel, QHBoxLayout, QVBoxLayout, QPushButton, QButtonGroup,
                              QFrame, QSizePolicy)
 from .engine import GROUPS, equivalent, GuideError
@@ -167,17 +166,23 @@ class Tea(QWidget):
             for b in new:
                 row.addWidget(b)
         self.layout().activate()
-    def capture(self):
+    def controls(self):
+        """Read live widget bounds on the GUI thread, including after a shuffle."""
         if not self.isVisible() or self.isMinimized():
             raise GuideError("Open the practice menu first.")
-        # Double resolution is useful on non-Retina projectors too.
-        img=QPixmap(self.width()*2,self.height()*2)
-        img.setDevicePixelRatio(2)
-        self.render(img)
-        buf=QBuffer()
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        img.save(buf,'PNG')
-        return base64.b64encode(buf.data()).decode()
+        self.layout().activate()
+        labels=[]
+        for group in self.groups:
+            for b in group.buttons():
+                if not b.isVisible() or not b.isEnabled():
+                    continue
+                center=b.mapTo(self,b.rect().center())
+                w=min(b.width(),b.fontMetrics().horizontalAdvance(b.text())+6)
+                h=min(b.height(),b.fontMetrics().height())
+                labels.append(dict(text=b.text(),confidence=1.0,
+                    box=[(center.x()-w/2)/self.width(), (center.y()-h/2)/self.height(),
+                         w/self.width(),h/self.height()]))
+        return {"labels":labels}
     def at(self,item):
         x,y=item.point((0,0,self.width(),self.height()))
         b=self.childAt(QPoint(round(x),round(y)))

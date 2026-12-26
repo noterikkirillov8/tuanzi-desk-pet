@@ -29,8 +29,17 @@ def run(app,g):
             elif step==1:
                 g.grab().save(str(dest/'panel.png'))
                 g.tea.grab().save(str(dest/'tea.png'))
-                g.describe.click()
+                g.pet_menu.click()
+                panel=next(w for w in app.topLevelWidgets() if w.isVisible() and w.windowTitle()=='团子 · 菜单')
+                panel.grab().save(str(dest/'original-menu.png'))
+                assert panel.stack.count()>=7, panel.stack.count()
+                assert len(panel._page_buttons[0])>=45, len(panel._page_buttons[0])
+                panel.guide_btn.click()
+                assert g.isVisible() and not panel.isVisible()
+                step=10
+            elif step==10:
                 step=11
+                QTimer.singleShot(0,g.describe.click)
             elif step==11 and app.activeModalWidget():
                 dlg=app.activeModalWidget()
                 assert 'Less ice' in dlg.findChild(QPlainTextEdit).toPlainText()

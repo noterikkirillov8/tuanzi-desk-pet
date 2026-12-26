@@ -2,7 +2,7 @@
 import subprocess, pathlib, time, sys, os
 from guide.engine import native, labels, offline, recheck, GuideError
 def test():
-    fixture=pathlib.Path('build/Guide Fixture.app/Contents/MacOS/Fixture').absolute()
+    fixture=pathlib.Path(os.environ.get('TUANZI_FIXTURE','build/Guide Fixture.app/Contents/MacOS/Fixture')).absolute()
     p=subprocess.Popen([str(fixture)])
     try:
         for i in range(24):
@@ -17,7 +17,12 @@ def test():
         print("Settled:",w,flush=True)
         before=labels(result)
         print('Recognized:',[(it.text,it.confidence) for it in before],flush=True)
+        buttons=labels(native("scan",controlsOnly=True,**w))
+        assert {item.text for item in buttons}=={"Matcha","Lemon","Peach"},buttons
+        ax_target=offline("Find Lemon",buttons)[0][0]
+        print("Accessibility only:",ax_target,flush=True)
         target=offline('Find Lemon',before)[0][0]
+        assert ax_target.box==target.box, (ax_target,target)
         fields=dict(w,point=target.point(w['bounds']),text=target.text)
         try:
             native('probe',**dict(fields,text='Matcha'))

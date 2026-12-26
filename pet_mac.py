@@ -10845,10 +10845,7 @@ def run_qt(quiet: bool = False, uitest: bool = False):
                 # 伙伴有自己的精简菜单，不打开主团子的大面板
                 self._show_partner_menu(e.globalPos())
                 return
-            if guide_enabled:
-                desk_guide.activate()
-            else:
-                open_panel()
+            open_panel()
 
         def _show_partner_menu(self, global_pos, menu_cls=None):
             """弹出伙伴的精简右键菜单。
@@ -11469,6 +11466,10 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             self.close_btn.clicked.connect(self._close)
             head.addWidget(title)
             head.addStretch(1)
+            if guide_enabled:
+                self.guide_btn = QPushButton("屏幕助手 · Screen Guide", self)
+                self.guide_btn.clicked.connect(self._show_guide)
+                head.addWidget(self.guide_btn)
             head.addWidget(self.close_btn)
             root.addLayout(head)
 
@@ -11478,6 +11479,10 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             self._buttons = []
             self._page_buttons = {}
             self.rebuild()
+
+        def _show_guide(self):
+            self._close()
+            desk_guide.activate()
 
         # ---------- 外观 ----------
         def paintEvent(self, e):
@@ -12515,6 +12520,8 @@ def run_qt(quiet: bool = False, uitest: bool = False):
     def open_panel():
         nonlocal panel_win
         try:
+            if guide_enabled and desk_guide.isVisible():
+                desk_guide.close()
             if panel_win is None or not panel_win.isVisible():
                 panel_win = PanelWindow()
             else:

@@ -14,7 +14,10 @@ class GuideError(Exception):
 @lru_cache(maxsize=1)
 def library():
     root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1] / 'build'
-    lib = ctypes.CDLL(str(root / 'VisionBridge.dylib'))
+    try:
+        lib = ctypes.CDLL(str(root / 'VisionBridge.dylib'))
+    except OSError as exc:
+        raise GuideError("Mac screen tools failed to load. Reinstall the full app on macOS 14 or newer. Practice still works.") from exc
     lib.tuanzi_call.argtypes = [ctypes.c_char_p]
     lib.tuanzi_call.restype = ctypes.c_void_p
     lib.tuanzi_free.argtypes = [ctypes.c_void_p]
@@ -37,7 +40,7 @@ def native(op, **kwargs):
 def norm(s):
     return ' '.join(unicodedata.normalize('NFKC', s).casefold().split())
 
-# Built-in vocabulary for offline guidance. All coordinates come from Vision.
+# Built-in vocabulary for offline guidance. Coordinates come from live controls or Vision.
 GROUPS = [
     [('珍珠奶茶', 'bubble tea', 'boba', 'pearl milk tea', 'milk tea', '奶茶'),
      ('茉莉绿茶', 'jasmine tea', 'green tea', 'jasmine', '绿茶'),

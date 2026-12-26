@@ -2,8 +2,8 @@
 from pathlib import Path
 import sys
 import threading
-from PyQt6.QtCore import Qt,QRectF,QPoint,QPointF,QTimer,QEvent
-from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence
+from PyQt6.QtCore import Qt,QRectF,QPoint,QPointF,QTimer,QEvent,QUrl
+from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence,QDesktopServices
 from PyQt6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QDialog,
                              QLineEdit,QPlainTextEdit,QStackedWidget,QCheckBox,QMessageBox,QSizePolicy)
 from .engine import (GuideError,labels,native,offline,pressable,prompt,parse_answer,recheck,
@@ -24,13 +24,20 @@ class WindowPicker(QDialog):
         v.setSpacing(14)
         v.setContentsMargins(22,18,22,18)
         v.addWidget(label('One window at a time','hero'))
-        v.addWidget(label('Read visible text only when you ask. Avoid private windows. You can follow the pointer without click access.','sub',True))
+        v.addWidget(label('Accessibility finds named buttons and lets you approve one click. Screen Recording adds text recognition. Avoid private windows.','sub',True))
         self.windows=QComboBox()
         v.addWidget(self.windows)
-        self.screen=button('Allow Screen Recording',lambda:self.allow('requestScreen'))
-        self.control=button('Allow Accessibility for clicks',lambda:self.allow('requestControl'))
-        v.addWidget(self.screen)
-        v.addWidget(self.control)
+        self.access={}
+        for key,title in [('control','Accessibility · 辅助功能'),('screen','Screen Recording · 屏幕录制')]:
+            row=QHBoxLayout()
+            status=label(title,'sub')
+            row.addWidget(status,1)
+            enable=button('Allow',lambda checked=False,k=key:self.allow(k))
+            settings=button('Settings',lambda checked=False,k=key:self.settings(k),'link')
+            row.addWidget(enable)
+            row.addWidget(settings)
+            self.access[key]=(status,title,enable,settings)
+            v.addLayout(row)
         self.tip=label('','sub',True)
         v.addWidget(self.tip)
         row=QHBoxLayout()
@@ -40,25 +47,52 @@ class WindowPicker(QDialog):
         row.addWidget(self.use)
         v.addLayout(row)
         self.refresh()
-    def allow(self,op):
-        native(op)
-        self.refresh()
+    def event(self,event):
+        result=super().event(event)
+        if event.type()==QEvent.Type.WindowActivate and hasattr(self,'use'):
+            self.refresh()
+        return result
+    def settings(self,key):
+        pane='Privacy_Accessibility' if key=='control' else 'Privacy_ScreenCapture'
+        if not QDesktopServices.openUrl(QUrl('x-apple.systempreferences:com.apple.preference.security?'+pane)):
+            self.tip.setText('Open System Settings → Privacy & Security and select '+self.access[key][1]+'.')
+    def allow(self,key):
+        try:
+            native('requestControl' if key=='control' else 'requestScreen')
+            self.refresh()
+        except GuideError as e:
+            self.tip.setText(str(e))
     def refresh(self):
-        perms=native('permissions')
-        self.screen.setVisible(not perms['screen'])
-        self.control.setVisible(not perms['control'])
+        chosen=self.windows.currentData() or {}
         self.windows.clear()
-        if perms['screen']:
-            for w in native('windows')['windows']:
-                self.windows.addItem((w['owner']+'   ·   '+(w['title'] or str(w['id'])))[:53],w)
+        self.use.setEnabled(False)
+        self.windows.hide()
+        try:
+            perms=native('permissions')
+            for key,(status,title,enable,settings) in self.access.items():
+                status.setText(title+('   ✓' if perms[key] else ''))
+                enable.setVisible(not perms[key])
+                settings.setVisible(not perms[key])
+            if perms['screen'] or perms['control']:
+                for w in native('windows')['windows']:
+                    frame=w['bounds']
+                    fallback=f"Window {w['id']}  ({int(frame[2])} × {int(frame[3])})"
+                    self.windows.addItem((w['owner']+'   ·   '+(w['title'] or fallback))[:53],w)
+                    if all(chosen.get(k)==w[k] for k in ('id','pid','bundle')):
+                        self.windows.setCurrentIndex(self.windows.count()-1)
+        except GuideError as e:
+            self.tip.setText(str(e))
+            self.adjustSize()
+            return
         self.windows.setVisible(self.windows.count()>0)
         self.use.setEnabled(self.windows.count()>0)
-        if not perms['screen']:
-            self.tip.setText("In System Settings → Privacy & Security, allow Screen Recording for Tuanzi Guide. Quit and reopen if requested.")
+        if not all(perms.values()):
+            mode=('Button access only. ' if perms['control'] else 'Pointing only. ' if perms['screen'] else '')
+            self.tip.setText(mode+'Choose Allow, then enable Tuanzi Guide in Settings. If prompted, quit and reopen the app. Practice needs neither permission.')
         elif not self.windows.count():
             self.tip.setText("Open a normal app window and refresh.")
         else:
-            self.tip.setText('Your first scan happens after you press Find on screen.')
+            self.tip.setText('Ready. Choose a window, then enter a visible button name and press Find on screen.')
         self.adjustSize()
 
 class Guide(QWidget):
@@ -66,7 +100,7 @@ class Guide(QWidget):
         super().__init__(None, Qt.WindowType.Window|Qt.WindowType.WindowStaysOnTopHint|
                          Qt.WindowType.WindowCloseButtonHint|Qt.WindowType.WindowTitleHint|
                          Qt.WindowType.CustomizeWindowHint)
-        self.setWindowTitle("Tuanzi Guide   ·   团子")
+        self.setWindowTitle("Tuanzi Guide 0.2   ·   团子")
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setStyleSheet(STYLE)
         self.setFixedSize(376,495)
@@ -172,7 +206,8 @@ class Guide(QWidget):
         self.reset_btn=button('Reset',self.fresh,'link')
         bottom.addWidget(self.reset_btn)
         bottom.addStretch()
-        bottom.addWidget(button('Pet menu',lambda:self.old_menu(open_original),'link'))
+        self.pet_menu=button('Pet menu',lambda:self.old_menu(open_original),'link')
+        bottom.addWidget(self.pet_menu)
         bottom.addWidget(button('Quit',quit_app,'link'))
         v.addLayout(bottom)
         self.escape=QShortcut(QKeySequence('Escape'),self)
@@ -374,15 +409,14 @@ class Guide(QWidget):
             self.failure('Please remove private details from your request.')
             return
         self.automatic=auto and self.window is None
-        self.busy('Reading the window','Finding text with Apple Vision on this Mac.')
+        self.busy('Reading the window','Looking for labels and controls on this Mac.')
         try:
             if self.window is None:
-                self.tea.show()
+                self.tea.showNormal()
                 self.tea.raise_()
                 if not describe:
                     self.tea.clear_order()
-                data=self.tea.capture()
-                self.job(lambda:native('ocr',png=data), self.scanned)
+                self.scanned(self.tea.controls())
             else:
                 spec=dict(self.window)
                 self.job(lambda:native('scan',**spec),self.scanned)
@@ -446,7 +480,7 @@ class Guide(QWidget):
         v.setSpacing(11)
         is_local=self.service=='offline'
         v.addWidget(label("Text on screen" if is_local else "Window summary","hero"))
-        v.addWidget(label("Apple Vision  /  Offline glossary" if is_local else PROVIDERS[self.service][0]+"  /  Reviewed labels only","accent"))
+        v.addWidget(label("On this Mac  /  Offline glossary" if is_local else PROVIDERS[self.service][0]+"  /  Reviewed labels only","accent"))
         info=QPlainTextEdit()
         info.setPlainText(text)
         info.setReadOnly(True)
@@ -511,7 +545,7 @@ class Guide(QWidget):
             self.reset_btn.setVisible(True)
             self.reset_btn.setText('Scan again')
             return
-        self.explain('STEP %d OF %d     /     %d LABELS READ'%(self.index+1,len(self.plan),self.count),
+        self.explain('STEP %d OF %d     /     %d BUTTONS'%(self.index+1,len(self.plan),self.count),
                      name+'   ·   '+detail if self.service=='offline' else name,
                      ('Selecting in the practice menu.' if self.automatic else 'Click the highlighted option or let Tuanzi press it.') if self.service=='offline' else detail)
         self.action('Selecting…' if self.automatic else 'Click for me','Stop',not self.automatic)

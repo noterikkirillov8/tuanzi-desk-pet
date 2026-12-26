@@ -7,7 +7,7 @@ class Fixture: NSObject, NSApplicationDelegate {
         window=NSWindow(contentRect:NSRect(x:120,y:300,width:465,height:244),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         window.title="Tuanzi Guide • Control test"
         if let r=NSScreen.main?.visibleFrame {
-            window.setFrameOrigin(NSPoint(x:r.minX+60,y:r.midY-120))
+            window.setFrameOrigin(NSPoint(x:r.minX+60,y:r.maxY-300))
         }
         status.frame=NSRect(x:30,y:158,width:400,height:44)
         status.font=NSFont.systemFont(ofSize:24,weight:.medium)

@@ -46,7 +46,9 @@ func current(_ req:Object, strict:Bool = false)throws->Object {
 func recognize(_ image:CGImage) throws -> [Object] {
     let request=VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
-    request.recognitionLanguages=["zh-Hans","en-US","zh-Hant"]
+    let supported=try request.supportedRecognitionLanguages()
+    let preferred=["zh-Hans","en-US","zh-Hant"].filter(supported.contains)
+    if !preferred.isEmpty {request.recognitionLanguages=preferred}
     request.usesLanguageCorrection = true
     request.minimumTextHeight=0.004
     try VNImageRequestHandler(cgImage:image, orientation:.up).perform([request])
@@ -95,6 +97,59 @@ func node(_ e:AXUIElement,_ attr:String)->AXUIElement? {
 func normalized(_ text:String)->String {
     text.folding(options:[.caseInsensitive,.widthInsensitive],locale:nil).filter { !$0.isWhitespace }
 }
+let pressRoles:Set<String> = ["AXButton","AXRadioButton","AXCheckBox","AXTab","AXPopUpButton"]
+func controlName(_ element:AXUIElement) -> String {
+    (value(element,kAXTitleAttribute) as? String).flatMap{$0.isEmpty ? nil:$0}
+        ?? (value(element,kAXDescriptionAttribute) as? String ?? "")
+}
+func frame(_ e:AXUIElement) -> CGRect? {
+    guard let p=value(e,kAXPositionAttribute), let s=value(e,kAXSizeAttribute),
+          CFGetTypeID(p)==AXValueGetTypeID(), CFGetTypeID(s)==AXValueGetTypeID() else {return nil}
+    var origin=CGPoint.zero, size=CGSize.zero
+    guard AXValueGetValue(p as! AXValue,.cgPoint,&origin),
+          AXValueGetValue(s as! AXValue,.cgSize,&size) else {return nil}
+    return CGRect(origin:origin,size:size)
+}
+// Access only controls in one uniquely matched window. Never read text field values.
+func controls(_ w:Object) -> [Object] {
+    guard AXIsProcessTrusted(), let pid=w["pid"] as? Int, let bounds=w["bounds"] as? [Double] else {return []}
+    let app=AXUIElementCreateApplication(pid_t(pid))
+    AXUIElementSetMessagingTimeout(app,0.25)
+    guard let windows=value(app,kAXWindowsAttribute) as? [AXUIElement] else {return []}
+    let candidates=windows.filter { item in
+        guard let r=frame(item) else {return false}
+        return matches(numbers(r),bounds)
+    }
+    guard candidates.count==1, let root=candidates.first, let win=frame(root) else {return []}
+    let deadline=ProcessInfo.processInfo.systemUptime+1.6
+    var todo=[root], result=[Object]()
+    for _ in 0..<450 {
+        guard let e=todo.popLast(),ProcessInfo.processInfo.systemUptime<deadline else {break}
+        guard let role=value(e,kAXRoleAttribute) as? String else {continue}
+        if pressRoles.contains(role) {
+            guard let r=frame(e), !r.isEmpty, win.contains(r),
+                  value(e,kAXEnabledAttribute) as? Bool==true else {continue}
+            let name=controlName(e).trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !name.isEmpty,name.count<=120 else {continue}
+            var hit:AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app,Float(r.midX),Float(r.midY),&hit) == .success else {continue}
+            for _ in 0..<5 {
+                guard let item=hit else {break}
+                if CFEqual(e,item) {
+                    let box=[(r.minX-win.minX)/win.width,(r.minY-win.minY)/win.height,r.width/win.width,r.height/win.height]
+                    result.append(["text":name,"box":box,"confidence":1.0])
+                    break
+                }
+                hit=node(item,kAXParentAttribute)
+            }
+        } else if !["AXTextField","AXTextArea","AXStaticText","AXImage","AXSecureTextField"].contains(role) {
+            let children=(value(e,kAXVisibleChildrenAttribute) as? [AXUIElement])
+                ?? (value(e,kAXChildrenAttribute) as? [AXUIElement]) ?? []
+            todo.append(contentsOf:children.prefix(450-todo.count).reversed())
+        }
+    }
+    return result
+}
 func validatePress(_ w:Object, _ req:Object, _ perform:Bool) throws -> Object {
     guard AXIsProcessTrusted() else {throw Failure("For assisted clicks, allow Accessibility in System Settings. Or click the highlighted control yourself.")}
     guard let pos=req["point"] as? [Double], pos.count==2, let expected=req["text"] as? String,
@@ -116,14 +171,11 @@ func validatePress(_ w:Object, _ req:Object, _ perform:Bool) throws -> Object {
     for _ in 0..<5 {
         guard let element=target else {break}
         let role=value(element,kAXRoleAttribute) as? String ?? ""
-        if ["AXButton","AXRadioButton","AXCheckBox","AXTab","AXPopUpButton"].contains(role) {
-            let title=(value(element,kAXTitleAttribute) as? String).flatMap{$0.isEmpty ? nil:$0} ?? (value(element,kAXDescriptionAttribute) as? String ?? "")
+        if pressRoles.contains(role) {
+            let title=controlName(element)
             guard normalized(title)==normalized(expected),!title.isEmpty,value(element,kAXEnabledAttribute) as? Bool==true,
-                  let axWin=node(element,kAXWindowAttribute),let p=value(axWin,kAXPositionAttribute),let s=value(axWin,kAXSizeAttribute),
-                  CFGetTypeID(p)==AXValueGetTypeID(), CFGetTypeID(s)==AXValueGetTypeID() else {break}
-            var origin=CGPoint.zero, size=CGSize.zero
-            guard AXValueGetValue(p as! AXValue,.cgPoint,&origin),AXValueGetValue(s as! AXValue,.cgSize,&size),
-                  matches(numbers(CGRect(origin:origin,size:size)),w["bounds"] as? [Double] ?? []) else {break}
+                  let axWin=node(element,kAXWindowAttribute),let bounds=frame(axWin),
+                  matches(numbers(bounds),w["bounds"] as? [Double] ?? []) else {break}
             if perform {
                 _ = try current(w,strict:true)
                 guard exposed(), AXUIElementPerformAction(element,kAXPressAction as CFString) == .success else {throw Failure("Couldn’t confirm the press. Check the window before trying again.")}
@@ -139,7 +191,7 @@ func perform(_ req:Object)throws->Object {
     case "permissions": return ["screen":CGPreflightScreenCaptureAccess(),"control":AXIsProcessTrusted()]
     case "requestScreen": return ["granted":CGRequestScreenCaptureAccess()]
     case "requestControl":
-        return ["granted":AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)]
+        return ["granted":AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary)]
     case "windows": return ["windows":windows()]
     case "check": return try current(req,strict:true)
     case "ocr":
@@ -148,9 +200,28 @@ func perform(_ req:Object)throws->Object {
         return ["labels":try recognize(image)]
     case "scan":
         let w=try current(req)
-        let image=try Capture().take(w["id"] as! Int,w["pid"] as! Int,w["bounds"] as! [Double])
-        let labels=try recognize(image)
-        return ["window":try current(w,strict:true),"labels":labels]
+        let buttons=controls(w)
+        var labels=[Object]()
+        if CGPreflightScreenCaptureAccess() && req["controlsOnly"] as? Bool != true {
+            do {
+                let image=try Capture().take(w["id"] as! Int,w["pid"] as! Int,w["bounds"] as! [Double])
+                labels=try recognize(image)
+            } catch {
+                if buttons.isEmpty {throw error}
+            }
+        } else if buttons.isEmpty {
+            throw Failure("No accessible buttons here. Use Switch window to enable Screen Recording for text or Accessibility for clicks.")
+        }
+        // Keep the button geometry when Vision also saw its title.
+        labels.removeAll { label in
+            guard let box=label["box"] as? [CGFloat],let name=label["text"] as? String else {return false}
+            return buttons.contains { button in
+                guard let b=button["box"] as? [CGFloat],let t=button["text"] as? String else {return false}
+                return normalized(t)==normalized(name) && CGRect(x:b[0],y:b[1],width:b[2],height:b[3])
+                    .contains(CGPoint(x:box[0]+box[2]/2,y:box[1]+box[3]/2))
+            }
+        }
+        return ["window":try current(w,strict:true),"labels":buttons+labels]
     case "probe","press":
         return try validatePress(current(req,strict:true),req,req["op"] as? String == "press")
     default:throw Failure("Unknown action.")
