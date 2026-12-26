@@ -1,0 +1,71 @@
+"""Exercise the packaged app using only the practice window."""
+import json
+import os
+from pathlib import Path
+import time
+import traceback
+from PyQt6.QtCore import QTimer
+
+def run(app,g):
+    dest=Path(os.environ.get('TUANZI_TEST_OUT','build/guide-smoke')).resolve()
+    dest.mkdir(parents=True,exist_ok=True)
+    started=time.monotonic()
+    step=0
+    def end(status,info):
+        (dest/'result.json').write_text(json.dumps(dict(status=status,detail=info),ensure_ascii=False))
+        app.exit(status)
+    def tick():
+        nonlocal step
+        try:
+            if time.monotonic()-started>32 or g.stage.text()=='PAUSED':
+                raise Exception('Step %d / %s / %s'%(step,g.heading.text(),g.detail.text()))
+            if step==21 and g.pointer.squash>.15:
+                g.pointer.grab().save(str(dest/'jump.png'))
+            if step==0:
+                g.activate()
+                step=1
+            elif step==1:
+                g.grab().save(str(dest/'panel.png'))
+                g.tea.grab().save(str(dest/'tea.png'))
+                g.main.click()
+                step=2
+            elif step==2 and g.session and not g.pointer.timer.isActive():
+                g.grab().save(str(dest/'guide.png'))
+                g.pointer.grab().save(str(dest/'pointer.png'))
+                assert g.selected.text=='珍珠奶茶'
+                g.main.click()
+                step=21
+            elif step==21 and g.index==1 and not g.pointer.timer.isActive():
+                assert g.selected.text=='无糖'
+                g.tea.at(g.selected).click()
+                step=22
+            elif step==22 and g.index==2 and not g.pointer.timer.isActive():
+                assert g.selected.text=='少冰'
+                g.main.click()
+                step=23
+            elif step==23 and g.heading.text()=='All set':
+                assert g.tea.selection=={0:'珍珠奶茶',2:'无糖',3:'少冰'},g.tea.selection
+                step=3
+            elif step==3:
+                g.tea.mix.click()
+                g.entry.setPlainText('Large green tea, half sugar, no ice, pickup')
+                g.second.click()
+                step=4
+            elif step==4 and g.session and g.index==1:
+                g.second.click()
+                assert not g.session and not g.pointer.isVisible()
+                step=5
+            elif step==5:
+                g.tea.mix.click()
+                g.second.click()
+                step=6
+            elif step==6 and g.heading.text()=='All set':
+                assert g.tea.selection=={0:'茉莉绿茶',1:'大杯',2:'半糖',3:'去冰',4:'自取'},g.tea.selection
+                g.grab().save(str(dest/'done.png'))
+                g.tea.grab().save(str(dest/'order.png'))
+                end(0,g.tea.selection)
+                return
+            QTimer.singleShot(100,tick)
+        except Exception:
+            end(1,traceback.format_exc())
+    tick()

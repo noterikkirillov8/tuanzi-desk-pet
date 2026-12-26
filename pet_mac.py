@@ -59,6 +59,7 @@
 =============================================================
 """
 
+# Modified for the Tuanzi Guide hackathon edition, 26 Dec 2026.
 from __future__ import annotations
 
 import base64
@@ -6568,6 +6569,8 @@ _MAC_OBJC = None
 
 
 def _mac_objc():
+    if os.environ.get("QT_QPA_PLATFORM", "cocoa") != "cocoa":
+        return None
     """懒加载 libobjc，避免无界面自检时碰 AppKit。"""
     global _MAC_OBJC
     if _MAC_OBJC is not None:
@@ -6656,7 +6659,8 @@ def run_qt(quiet: bool = False, uitest: bool = False):
         QTabWidget, QListWidget, QListWidgetItem, QAbstractItemView, QSlider)
 
     app = QApplication(sys.argv)
-    app.setApplicationName("团子桌宠")
+    guide_enabled = os.getenv("TUANZI_GUIDE") == "1" and not uitest
+    app.setApplicationName("Tuanzi Guide" if guide_enabled else "团子桌宠")
 
     def quit_app():
         # 聊天 / 礼物窗的 closeEvent 会忽略关闭请求（改为隐藏），
@@ -8612,7 +8616,7 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             # v2.7.5：一键更新窗口 / 下载状态（窗口用 self 持有，避免被 GC）
             self._upd_win = None
             self._update_dl_state = None
-            if not self.companion:
+            if not self.companion and not guide_enabled:
                 try:
                     self._update_checker = pet_extra.UpdateChecker(
                         pet_extra.REPO_MACOS, APP_VERSION, DATA_DIR)
@@ -10827,6 +10831,11 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             if self._tray_menu is None:
                 return
             self._tray_menu.clear()
+            if guide_enabled:
+                self._tray_menu.addAction("Tuanzi Guide · 团子带路", desk_guide.activate)
+                self._tray_menu.addAction("Pet menu", open_panel)
+                self._tray_menu.addAction("Quit Tuanzi Guide", quit_app)
+                self._tray_menu.addSeparator()
             self._fill_menu(self._tray_menu, tray=True)
 
         def contextMenuEvent(self, e):
@@ -10836,7 +10845,10 @@ def run_qt(quiet: bool = False, uitest: bool = False):
                 # 伙伴有自己的精简菜单，不打开主团子的大面板
                 self._show_partner_menu(e.globalPos())
                 return
-            open_panel()
+            if guide_enabled:
+                desk_guide.activate()
+            else:
+                open_panel()
 
         def _show_partner_menu(self, global_pos, menu_cls=None):
             """弹出伙伴的精简右键菜单。
@@ -12766,6 +12778,16 @@ def run_qt(quiet: bool = False, uitest: bool = False):
     win.show()
     win._sync_timer(force=True)
     win._sync_click_through(force=True)
+
+    if guide_enabled:
+        from guide.panel import Guide
+        desk_guide = Guide(win, open_panel, quit_app)
+        app.setQuitOnLastWindowClosed(False)
+        if "--guide-test" in sys.argv:
+            from guide.smoke import run
+            QTimer.singleShot(100, lambda: run(app, desk_guide))
+        else:
+            QTimer.singleShot(100, desk_guide.activate)
 
     if uitest:
         out = _test_output_dir()
