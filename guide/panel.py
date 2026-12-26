@@ -7,7 +7,7 @@ from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence
 from PyQt6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QDialog,
                              QLineEdit,QPlainTextEdit,QStackedWidget,QCheckBox,QMessageBox,QSizePolicy)
 from .engine import (GuideError,labels,native,offline,pressable,prompt,parse_answer,recheck,
-                     equivalent,SENSITIVE,clean)
+                     equivalent,SENSITIVE,describe_local,explain_prompt,parse_explanation)
 from .tea import Tea
 from .widgets import (STYLE,Dispatcher,Pointer,Connections,Review,Handoff,divider,label,button)
 from .providers import PROVIDERS,generate
@@ -117,12 +117,17 @@ class Guide(QWidget):
         row=QHBoxLayout()
         row.addWidget(label('WINDOW','caption'))
         row.addStretch()
-        self.source=button('Choose window…',self.choose,'link')
+        self.source=button('Choose window…',self.toggle_source,'link')
         row.addWidget(self.source)
         v.addLayout(row)
         self.source_name=label('Tea shop   /   Practice menu')
         self.source_name.setFixedHeight(23)
-        v.addWidget(self.source_name)
+        selection=QHBoxLayout()
+        selection.addWidget(self.source_name,1)
+        self.describe=button("Explain",lambda:self.start(describe=True),"link")
+        self.describe.setToolTip("Read labels or ask the selected AI. No clicks.")
+        selection.addWidget(self.describe)
+        v.addLayout(selection)
         v.addSpacing(14)
         v.addWidget(label('WHAT DO YOU NEED?','caption'))
         v.addSpacing(7)
@@ -194,14 +199,19 @@ class Guide(QWidget):
             self.provider.setText(PROVIDERS[self.service][0]+'  ▾')
             self.privacy.setText('Offline' if self.service=='offline' else 'Review first')
             self.reset()
-    def choose(self):
+        dlg.key.clear()
+        dlg.deleteLater()
+    def toggle_source(self):
         if self.window:
             self.select_source(None)
-            return
+        else:
+            self.choose()
+    def choose(self):
         self.reset()
         dlg=WindowPicker(self)
         if dlg.exec():
             self.select_source(dlg.windows.currentData())
+        dlg.deleteLater()
     def select_source(self,win):
         self.goal_cache[self.window is None]=self.entry.toPlainText()
         self.window=win
@@ -210,7 +220,7 @@ class Guide(QWidget):
             self.tea.hide()
             self.source.setText('Practice menu')
             self.set_source(win)
-            self.choose_again=True
+
         else:
             self.source.setText('Choose window…')
             self.source_name.setText('Tea shop   /   Practice menu')
@@ -219,7 +229,7 @@ class Guide(QWidget):
         self.reset()
     def set_source(self,win):
         text=win['owner']+'   /   '+(win['title'] or 'Window '+str(win['id']))
-        self.source_name.setText(self.elide(text,320,self.source_name))
+        self.source_name.setText(self.elide(text,246,self.source_name))
         self.source_name.setToolTip(text)
     def elide(self,text,width,widget):
         return widget.fontMetrics().elidedText(text,Qt.TextElideMode.ElideRight,width)
@@ -298,8 +308,11 @@ class Guide(QWidget):
         self.index=0
         self.restore_pet()
         self.entry.setReadOnly(False)
+        self.selected=None
+        self.goal=''
         self.connect_btn.setEnabled(True)
         self.source.setEnabled(True)
+        self.describe.setEnabled(True)
         self.provider.setEnabled(True)
         self.reset_btn.setVisible(True)
         self.reset_btn.setText('Reset')
@@ -340,15 +353,20 @@ class Guide(QWidget):
     def busy(self,title,info):
         self.scanning=True
         self.source.setEnabled(False)
+        self.describe.setEnabled(False)
         self.connect_btn.setEnabled(False)
         self.provider.setEnabled(False)
         self.entry.setReadOnly(True)
         self.reset_btn.setVisible(False)
         self.explain('WORKING',title,info)
         self.action('Please wait','Stop',False)
-    def start(self,auto=False):
+    def start(self,auto=False,describe=False):
         self.reset()
+        self.read_only=describe
         goal=self.entry.toPlainText().strip()
+        if not goal and describe:
+            goal='Explain this window'
+        self.goal=goal
         if not goal or len(goal)>240:
             self.failure('Enter a request of 1 to 240 characters.')
             return
@@ -361,7 +379,8 @@ class Guide(QWidget):
             if self.window is None:
                 self.tea.show()
                 self.tea.raise_()
-                self.tea.clear_order()
+                if not describe:
+                    self.tea.clear_order()
                 data=self.tea.capture()
                 self.job(lambda:native('ocr',png=data), self.scanned)
             else:
@@ -377,28 +396,65 @@ class Guide(QWidget):
         if self.window:
             self.spec=self.window=result['window']
             self.set_source(self.window)
-        goal=self.entry.toPlainText().strip()
+        goal=self.goal
         if self.service=='offline':
-            self.present(offline(goal,choices,not self.window))
+            if self.read_only:
+                self.readout(describe_local(choices))
+            else:
+                self.present(offline(goal,choices,not self.window))
             return
         token=self.cancel
         review=Review(self,goal,choices)
-        if not review.exec() or token.is_set():
+        approved=review.exec()
+        review.deleteLater()
+        if not approved or token.is_set():
             self.reset('Request cancelled.')
             return
         selected=review.selected
         if self.service=='handoff':
             paste=Handoff(self,selected)
-            if not paste.exec() or token.is_set():
+            accepted=paste.exec()
+            paste.deleteLater()
+            if not accepted or token.is_set():
                 self.reset('Cancelled.')
                 return
-            self.present(paste.plan)
+            if self.read_only:
+                self.readout(paste.plan)
+            else:
+                self.present(paste.plan)
             return
         service=self.service
         model,key=self.accounts.get(service,('',''))
         self.busy('Finding the right label',PROVIDERS[service][0]+' is matching your request to the reviewed text.')
+        if self.read_only:
+            self.busy('Reading the options','Preparing a text explanation. No clicks.')
+            message=explain_prompt(goal,selected)
+            self.job(lambda:parse_explanation(generate(service,model,key,message,token)),self.readout)
+            return
         message=prompt(goal,selected)
         self.job(lambda:parse_answer(generate(service,model,key,message,token),selected),self.present)
+    def readout(self,text):
+        if self.spec:
+            native('check',**self.spec)
+        self.reset()
+        dlg=QDialog(self)
+        dlg.setWindowTitle('What Tuanzi sees')
+        dlg.setStyleSheet(STYLE)
+        dlg.setFixedSize(400,422)
+        v=QVBoxLayout(dlg)
+        v.setContentsMargins(18,18,18,18)
+        v.setSpacing(11)
+        is_local=self.service=='offline'
+        v.addWidget(label("Text on screen" if is_local else "Window summary","hero"))
+        v.addWidget(label("Apple Vision  /  Offline glossary" if is_local else PROVIDERS[self.service][0]+"  /  Reviewed labels only","accent"))
+        info=QPlainTextEdit()
+        info.setPlainText(text)
+        info.setReadOnly(True)
+        v.addWidget(info)
+        v.addWidget(label("Use Connections for AI explanations." if is_local else "Based on recognized text. Check the original labels.","sub",True))
+        v.addWidget(button("Done",dlg.accept,"primary"))
+        dlg.exec()
+        dlg.deleteLater()
     def present(self,plan):
         if self.spec:
             native('check',**self.spec)

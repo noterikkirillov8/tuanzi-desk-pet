@@ -5,17 +5,19 @@ from pathlib import Path
 import time
 import traceback
 from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QPlainTextEdit
 
 def run(app,g):
     dest=Path(os.environ.get('TUANZI_TEST_OUT','build/guide-smoke')).resolve()
     dest.mkdir(parents=True,exist_ok=True)
     started=time.monotonic()
     step=0
+    cancelled_at=0
     def end(status,info):
         (dest/'result.json').write_text(json.dumps(dict(status=status,detail=info),ensure_ascii=False))
         app.exit(status)
     def tick():
-        nonlocal step
+        nonlocal step,cancelled_at
         try:
             if time.monotonic()-started>32 or g.stage.text()=='PAUSED':
                 raise Exception('Step %d / %s / %s'%(step,g.heading.text(),g.detail.text()))
@@ -27,12 +29,34 @@ def run(app,g):
             elif step==1:
                 g.grab().save(str(dest/'panel.png'))
                 g.tea.grab().save(str(dest/'tea.png'))
+                g.describe.click()
+                step=11
+            elif step==11 and app.activeModalWidget():
+                dlg=app.activeModalWidget()
+                assert 'Less ice' in dlg.findChild(QPlainTextEdit).toPlainText()
+                assert not g.tea.selection and not g.session
+                dlg.grab().save(str(dest/'explain.png'))
+                dlg.accept()
+                step=12
+            elif step==12:
                 g.main.click()
                 step=2
             elif step==2 and g.session and not g.pointer.timer.isActive():
                 g.grab().save(str(dest/'guide.png'))
                 g.pointer.grab().save(str(dest/'pointer.png'))
                 assert g.selected.text=='珍珠奶茶'
+                g.main.click()
+                step=20
+            elif step==20 and g.pointer.landing:
+                g.second.click()
+                assert not g.tea.selection and not g.session
+                cancelled_at=time.monotonic()
+                step=204
+            elif step==204 and time.monotonic()-cancelled_at>.5:
+                assert not g.tea.selection
+                g.main.click()
+                step=205
+            elif step==205 and g.session and not g.pointer.timer.isActive():
                 g.main.click()
                 step=21
             elif step==21 and g.index==1 and not g.pointer.timer.isActive():

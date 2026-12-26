@@ -1,12 +1,13 @@
 import math
 import time
 import threading
+from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer, QPoint, QPointF, QRectF, QRect, pyqtSignal, QObject
 from PyQt6.QtGui import QPainter, QPen, QColor, QPixmap, QFont, QPalette, QGuiApplication
 from PyQt6.QtWidgets import (QWidget,QLabel,QPushButton,QHBoxLayout,QVBoxLayout,QApplication,QDialog,
                              QLineEdit,QPlainTextEdit,QComboBox,QListWidget,QListWidgetItem,QFrame)
 from .providers import PROVIDERS, cli_status, installed
-from .engine import GuideError, shareable, prompt, parse_answer
+from .engine import GuideError, shareable, prompt, parse_answer, explain_prompt, parse_explanation
 
 STYLE="""
 QWidget {background:#1b1d21;color:#f1f1ee;font-family:".AppleSystemUIFont","PingFang SC";font-size:14px;}
@@ -124,7 +125,7 @@ class Connections(QDialog):
         if service in ('ollama','codex'):
             self.status.setText('Checking…')
             def done(info,err):
-                if self.options.currentData()!=service:
+                if sip.isdeleted(self) or not self.isVisible() or self.options.currentData()!=service:
                     return
                 if service=='ollama' and not err:
                     self.model.clear()
@@ -163,6 +164,7 @@ class Review(QDialog):
         v=QVBoxLayout(self)
         v.setContentsMargins(20,17,20,18)
         v.setSpacing(10)
+        self.read_only=host.read_only
         self.manual=host.service=='handoff'
         name=PROVIDERS[host.service][0]
         v.addWidget(label('Review before copying' if self.manual else 'Send to '+name+'?','hero'))
@@ -197,13 +199,14 @@ class Review(QDialog):
             self.setWindowTitle("Choose at least one label")
             return
         if self.manual:
-            QApplication.clipboard().setText(prompt(self.goal,self.selected))
+            QApplication.clipboard().setText((explain_prompt if self.read_only else prompt)(self.goal,self.selected))
         self.accept()
 
 class Handoff(QDialog):
     def __init__(self,host,selected):
         super().__init__(host)
         self.selected=selected
+        self.read_only=host.read_only
         self.setWindowTitle('Use another chat')
         self.setStyleSheet(STYLE)
         self.setFixedSize(393,305)
@@ -221,7 +224,7 @@ class Handoff(QDialog):
         v.addLayout(row)
     def check(self):
         try:
-            self.plan=parse_answer(self.entry.toPlainText(),self.selected)
+            self.plan=parse_explanation(self.entry.toPlainText()) if self.read_only else parse_answer(self.entry.toPlainText(),self.selected)
             self.accept()
         except GuideError as e:
             self.error.setText(str(e))
