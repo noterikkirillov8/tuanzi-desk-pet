@@ -1,6 +1,7 @@
-"""Tuanzi Guide. The only path to a third-party press is a named user confirmation."""
+"""Tuanzi Guide. Direct exact commands and reviewed suggestions."""
 from pathlib import Path
-import sys
+import sys, time, math, subprocess
+from . import commands
 import threading
 from PyQt6.QtCore import Qt,QRectF,QPoint,QPointF,QTimer,QEvent,QUrl
 from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence,QDesktopServices
@@ -100,7 +101,7 @@ class Guide(QWidget):
         super().__init__(None, Qt.WindowType.Window|Qt.WindowType.WindowStaysOnTopHint|
                          Qt.WindowType.WindowCloseButtonHint|Qt.WindowType.WindowTitleHint|
                          Qt.WindowType.CustomizeWindowHint)
-        self.setWindowTitle("Tuanzi Guide 0.2   ·   团子")
+        self.setWindowTitle("Tuanzi Guide 0.3   ·   团子")
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setStyleSheet(STYLE)
         self.setFixedSize(376,495)
@@ -108,6 +109,7 @@ class Guide(QWidget):
         self.jobs=Dispatcher(self)
         self.service='offline'
         self.accounts={}
+        self.direct=True
         self.window=None
         self.goal_cache={True:EXAMPLE,False:''}
         self.tea=Tea()
@@ -149,7 +151,8 @@ class Guide(QWidget):
         v.addWidget(divider())
         v.addSpacing(13)
         row=QHBoxLayout()
-        row.addWidget(label('WINDOW','caption'))
+        self.mode=button('Tea shop',lambda:self.select_source(None) if self.direct else self.direct_mode(),'link')
+        row.addWidget(self.mode)
         row.addStretch()
         self.source=button('Choose window…',self.toggle_source,'link')
         row.addWidget(self.source)
@@ -205,6 +208,12 @@ class Guide(QWidget):
         bottom=QHBoxLayout()
         self.reset_btn=button('Reset',self.fresh,'link')
         bottom.addWidget(self.reset_btn)
+        self.timer_clock=QTimer(self)
+        self.timer_clock.timeout.connect(self.timer_tick)
+        self.timer_button=button('',self.cancel_timer,'link')
+        self.timer_button.setToolTip('Cancel timer')
+        self.timer_button.hide()
+        bottom.addWidget(self.timer_button)
         bottom.addStretch()
         self.pet_menu=button('Pet menu',lambda:self.old_menu(open_original),'link')
         bottom.addWidget(self.pet_menu)
@@ -213,7 +222,88 @@ class Guide(QWidget):
         self.escape=QShortcut(QKeySequence('Escape'),self)
         self.escape.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self.escape.activated.connect(lambda:self.reset('Stopped.'))
+        self.direct_mode()
+    def direct_mode(self):
+        self.direct=True
+        self.window=None
+        self.tea.hide()
+        self.source.setText('Choose window…')
+        self.source_name.setText('Automatic   /   Active app')
+        self.source_name.setToolTip('Name an open app or use the front window.')
+        self.entry.setPlaceholderText('Click Stopwatch in Clock\nStart a timer for 3 mins')
+        self.entry.clear()
         self.reset()
+        self.position_pair()
+        self.entry.setFocus()
+
+    def countdown(self,seconds):
+        if self.timer_clock.isActive():
+            raise GuideError('A timer is running. Cancel it before starting another.')
+        self.deadline=time.monotonic()+seconds
+        self.timer_clock.start(200)
+        self.timer_tick()
+        self.pet.core.jump()
+        self.explain('TIMER RUNNING','Timer started','I’ll alert you when time is up. Keep Tuanzi running.')
+        self.entry.selectAll()
+
+    def timer_tick(self):
+        left=max(0,math.ceil(self.deadline-time.monotonic()))
+        self.timer_button.setText('%d:%02d  ×'%divmod(left,60))
+        self.timer_button.show()
+        if not left:
+            self.cancel_timer()
+            QApplication.beep()
+            self.alert=QMessageBox(QMessageBox.Icon.Information,'Tuanzi Guide','Time’s up!')
+            self.alert.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
+            self.alert.show()
+            self.alert.raise_()
+            self.pet.core.jump()
+
+    def cancel_timer(self):
+        self.timer_clock.stop()
+        self.timer_button.hide()
+        if not self.session and not self.scanning:
+            self.reset('Timer stopped.')
+
+    def run_command(self,describe):
+        goal=self.goal
+        if not describe:
+            bundle=commands.launch_target(goal)
+            if bundle:
+                if subprocess.run(['/usr/bin/open','-b',bundle],timeout=4).returncode:
+                    raise GuideError('Couldn’t open that app.')
+                self.entry.selectAll()
+                self.explain('APP OPENED',goal,'Ready for another command.')
+                self.pet.core.jump()
+                return
+            seconds=commands.duration(goal)
+            if seconds:
+                self.countdown(seconds)
+                return
+        self.busy('Looking for the app','Checking local controls.')
+        access=native('permissions')
+        if not any(access.values()):
+            raise GuideError('Use Choose window… to enable Accessibility or Screen Recording once.')
+        windows=native('windows')['windows']
+        w,text=commands.target(goal,windows)
+        self.set_source(w)
+        self.read_only=describe
+        self.direct_label=text
+        native('front',**w)
+        token=self.cancel
+        def scan():
+            if token.is_set(): return
+            def worker():
+                if not describe and access['control']:
+                    try:
+                        result=native('scan',controlsOnly=True,**w)
+                        if any(i.text.casefold()==text for i in labels(result)):
+                            return result
+                    except GuideError:
+                        pass
+                return native('scan',**w)
+            self.job(worker,self.scanned)
+        QTimer.singleShot(340,scan)
     def on_menu_close(self):
         self.reset('Practice menu closed. Press Show me to reopen it.')
     def old_menu(self,fn):
@@ -248,7 +338,11 @@ class Guide(QWidget):
             self.select_source(dlg.windows.currentData())
         dlg.deleteLater()
     def select_source(self,win):
-        self.goal_cache[self.window is None]=self.entry.toPlainText()
+        if not self.direct:
+            self.goal_cache[self.window is None]=self.entry.toPlainText()
+        self.direct=False
+        self.mode.setText('Auto')
+        self.entry.setPlaceholderText('Find a button or describe a goal…')
         self.window=win
         self.entry.setPlainText(self.goal_cache[win is None])
         if win:
@@ -274,7 +368,7 @@ class Guide(QWidget):
             self.activateWindow()
             return
         self._active=True
-        if not self.window:
+        if not self.window and not self.direct:
             self.tea.show()
         self.show()
         self.position_pair()
@@ -286,7 +380,7 @@ class Guide(QWidget):
     def position_pair(self):
         geo=(self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         y=geo.y()+max(36,(geo.height()-self.tea.height())//2)
-        if self.window:
+        if self.window or self.direct:
             self.move(geo.right()-self.width()-20,geo.y()+46)
         else:
             total=self.width()+self.tea.width()+24
@@ -307,6 +401,9 @@ class Guide(QWidget):
     def edited(self):
         self.reset()
     def fresh(self):
+        if self.direct:
+            self.direct_mode()
+            return
         if self.spec and self.session and not self.scanning:
             self.start(False)
             return
@@ -351,7 +448,12 @@ class Guide(QWidget):
         self.provider.setEnabled(True)
         self.reset_btn.setVisible(True)
         self.reset_btn.setText('Reset')
-        if self.window:
+        if self.direct:
+            self.source_name.setText('Automatic   /   Active app')
+            self.mode.setText('Tea shop')
+            self.action('Do it','')
+            self.explain('READY','What should I do?',note or 'Name an app and a button, or set a timer. Press Return to run.')
+        elif self.window:
             self.action('Find on screen','Switch window')
             self.explain('SELECTED WINDOW','Find a control',note or 'Enter a visible label, or use Connections for an AI suggestion. Each press needs your approval.')
         else:
@@ -368,7 +470,7 @@ class Guide(QWidget):
     def secondary(self):
         if self.session or self.scanning:
             self.reset('Stopped. No more actions queued.')
-        elif self.window:
+        elif self.direct or self.window:
             self.choose()
         else:
             self.start(True)
@@ -408,6 +510,12 @@ class Guide(QWidget):
         if self.service!='offline' and SENSITIVE.search(goal):
             self.failure('Please remove private details from your request.')
             return
+        if self.direct:
+            try:
+                self.run_command(describe)
+            except (GuideError,OSError,subprocess.TimeoutExpired) as e:
+                self.failure(str(e))
+            return
         self.automatic=auto and self.window is None
         self.busy('Reading the window','Looking for labels and controls on this Mac.')
         try:
@@ -427,6 +535,17 @@ class Guide(QWidget):
         if not choices:
             raise GuideError('No readable labels found. Try a window with larger text.')
         self.count=len(choices)
+        if self.direct:
+            self.spec=result['window']
+            if not self.read_only:
+                try:
+                    match=commands.exact(self.direct_label,choices)
+                except GuideError:
+                    if self.service=='offline': raise
+                else:
+                    self.automatic=commands.wants_press(self.goal) and commands.automatic(match.text)
+                    self.present([(match,'Found in '+self.spec['owner'])])
+                    return
         if self.window:
             self.spec=self.window=result['window']
             self.set_source(self.window)
@@ -540,6 +659,10 @@ class Guide(QWidget):
                     self.detail.setText(str(e))
                 else:
                     self.action('Click once','Stop')
+                    if self.direct and self.automatic:
+                        self.action('Jumping…','Stop')
+                        serial=self.step
+                        QTimer.singleShot(680,lambda:self.press() if self.session and self.step==serial else None)
             else:
                 self.detail.setText('Pointing only. Check this action and click it yourself if appropriate.')
             self.reset_btn.setVisible(True)
@@ -597,10 +720,11 @@ class Guide(QWidget):
                 def sent():
                     if serial==self.step:
                         self.reset()
-                        self.explain('ONE PRESS SENT',it.text,'Check the result. Choose Find on screen to read the next step.')
+                        self.entry.selectAll()
+                        self.explain('ONE PRESS SENT',it.text,'Pressed in '+spec['owner']+'. Ready for your next command.')
                 QTimer.singleShot(210,sent)
             self.pointer.jump(landed)
-        self.job(lambda:native('scan',**spec),verified)
+        self.job(lambda:native('scan',controlsOnly=self.direct and self.automatic,**spec),verified)
     def jump_to_option(self,already_clicked):
         self.step+=1
         serial=self.step

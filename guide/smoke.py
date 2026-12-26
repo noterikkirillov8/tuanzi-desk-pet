@@ -25,6 +25,13 @@ def run(app,g):
                 g.pointer.grab().save(str(dest/'jump.png'))
             if step==0:
                 g.activate()
+                assert g.direct and not g.tea.isVisible()
+                g.entry.setPlainText("start a timer for 3 mins")
+                g.main.click()
+                assert g.timer_clock.isActive() and g.timer_button.text().startswith("3:00")
+                g.timer_button.click()
+                assert not g.timer_clock.isActive()
+                g.mode.click()
                 step=1
             elif step==1:
                 g.grab().save(str(dest/'panel.png'))

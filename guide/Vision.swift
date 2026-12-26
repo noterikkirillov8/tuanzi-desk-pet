@@ -192,6 +192,11 @@ func perform(_ req:Object)throws->Object {
     case "requestScreen": return ["granted":CGRequestScreenCaptureAccess()]
     case "requestControl":
         return ["granted":AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary)]
+    case "front":
+        let w=try current(req)
+        guard let pid=w["pid"] as? Int, let app=NSRunningApplication(processIdentifier:pid_t(pid)) else {throw Failure("Open the app first.")}
+        if !app.isActive {app.activate(options:[])}
+        return w
     case "windows": return ["windows":windows()]
     case "check": return try current(req,strict:true)
     case "ocr":
