@@ -2211,6 +2211,10 @@ class PetCore:
         # —— v1.5 礼物 / 串门 ——
         self.allow_visit = self._safe_bool(
             self.state.get("allow_visit", True), True)
+        self.guide_profile = os.getenv("TUANZI_GUIDE") == "1"
+        if self.guide_profile and self.state.get("guide_visits_enabled") is not True:
+            # Earlier Guide builds saved the upstream default with discovery disabled.
+            self.allow_visit = False
         try:
             raw_color = self.state.get("pet_color") or PET_COLOR_DEFAULT
             self.pet_color = tuple(
@@ -2233,9 +2237,10 @@ class PetCore:
         self.gift_busy = False         # 礼物送出中互斥（防并发送）
         # 自检 / 界面测试不启动真实网络，避免占用端口或连公共服务器
         # v1.11.0：伙伴也不启动网络——多只伙伴会抢同一个 UDP/TCP 端口
-        self.net_enabled = (bool(persist)
-                            and not self.companion
-                            and not bool(os.environ.get("DESKCAT_NO_NET")))
+        self.net_available = (bool(persist)
+                              and not self.companion
+                              and not bool(os.environ.get("DESKCAT_NO_NET")))
+        self.net_enabled = self.net_available and (not self.guide_profile or self.allow_visit)
         # v1.13.0：稳定 pet_id —— 跨设备记忆靠它认人，首次生成后随 state 持久化
         self.pet_id = str(self.state.get("pet_id") or "").strip()
         if not self.pet_id:
@@ -4460,6 +4465,14 @@ class PetCore:
             elif ev[0] == "net_error":
                 self.hint(ev[1][:22])
 
+    def _update_guide_visits(self):
+        if not self.guide_profile:
+            return
+        self.state["guide_visits_enabled"] = self.allow_visit
+        if self.allow_visit and self.net_available and not self.net_enabled and self.nm:
+            self.nm.start()
+            self.net_enabled = True
+
     def set_allow_visit(self, allow: bool):
         if allow and not pet_extra.life_mode_allows(self.life_mode, "net_room"):
             self.hint(pet_extra.life_mode_notice(self.life_mode, "net_room"))
@@ -4470,6 +4483,7 @@ class PetCore:
                 self.nm.set_allow(self.allow_visit)
         except Exception:
             pass
+        self._update_guide_visits()
         self.state["allow_visit"] = self.allow_visit
         self.save_state()
 
@@ -5461,6 +5475,7 @@ class PetCore:
                     self.nm.set_allow(allow_visit)
             except Exception:
                 pass
+            self._update_guide_visits()
             changed = True
 
         ai_mode = str(values.get("ai_mode", self.ai_mode) or "chat")

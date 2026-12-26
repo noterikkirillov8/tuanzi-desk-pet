@@ -29,6 +29,11 @@ def run(app,g):
             elif step==1:
                 g.grab().save(str(dest/'panel.png'))
                 g.tea.grab().save(str(dest/'tea.png'))
+                if g.pet._tray_menu:
+                    g.pet._refresh_tray_menu()
+                    actions=g.pet._tray_menu.actions()
+                    assert len(actions)>12 and any(a.text()=='Pet menu' for a in actions)
+                assert len(g.tea.controls()['labels'])==14
                 g.pet_menu.click()
                 panel=next(w for w in app.topLevelWidgets() if w.isVisible() and w.windowTitle()=='团子 · 菜单')
                 panel.grab().save(str(dest/'original-menu.png'))

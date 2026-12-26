@@ -230,7 +230,7 @@ class Handoff(QDialog):
             self.error.setText(str(e))
 
 class Pointer(QWidget):
-    """A click-through live cat and an outline around the actual OCR rectangle."""
+    """A click-through live cat and an outline around the target rectangle."""
     def __init__(self,cat_path):
         super().__init__(None, Qt.WindowType.FramelessWindowHint|Qt.WindowType.Tool|
                         Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.WindowTransparentForInput|

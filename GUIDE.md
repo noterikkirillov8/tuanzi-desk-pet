@@ -1,10 +1,12 @@
 # Tuanzi Guide · 团子带路
 
-A local Mac prototype for the Shenzhen hackathon. Based on [Tuanzi Desk Pet v2.8.7](https://github.com/davidchen312/tuanzi-desk-pet/releases/tag/v2.8.7) by Tuanzi Desk Pet Authors. Copyright 2026 Tuanzi Desk Pet Authors. See [Apache License 2.0](LICENSE). Changes in this branch add the guide, its screen reader, controlled actions, connections and tea shop. This is an independent modification.
+A local Mac prototype for the Shenzhen hackathon. Based on [Tuanzi Desk Pet v2.8.10](https://github.com/davidchen312/tuanzi-desk-pet/releases/tag/v2.8.10) by Tuanzi Desk Pet Authors. Copyright 2026 Tuanzi Desk Pet Authors. See [Apache License 2.0](LICENSE). Changes in this branch add the guide, its screen reader, controlled actions, connections and tea shop. This is an independent modification.
+
+For an upgrade, quit any running Tuanzi Guide first. Extract the ZIP, move Tuanzi Guide into Applications, and launch it from there. Look for **0.2** in the title bar. The original pet app can stay installed.
 
 Choose **Show me** to follow Tuanzi or **Do it for me** to let the cat select options in a local practice menu. Shuffle the buttons, then try “Large green tea, half sugar, no ice, pickup” or “大杯柠檬红茶，半糖，少冰，自取”. No order is submitted.
 
-Choose **Choose window…** for a real app. Allow Screen Recording when macOS asks. Accessibility is optional for pressing a supported button. Enter the exact button label or choose a model through **Connections**. Press **Find on screen**. If the system verifies the button, **Click once** confirms a single press. Stop cancels remaining steps, and Escape stops while this app is active. A press already sent cannot be undone by Stop. Right-click the cat to reopen the guide. **Pet menu** opens the original Tuanzi panel.
+Choose **Choose window…** for a real app. Enable Accessibility to find and press named controls. Enable Screen Recording for additional text and point-only guidance. The picker shows each permission separately. Use **Settings** if macOS has already asked, then quit and reopen Tuanzi Guide if prompted. Enter the exact button label or choose a model through **Connections**. Press **Find on screen**. If the system verifies the button, **Click once** confirms a single press. Stop cancels remaining steps, and Escape stops while this app is active. A press already sent cannot be undone by Stop. Right-click the cat for the original menu and choose **屏幕助手 · Screen Guide** to return. **Pet menu** opens the original Tuanzi panel.
 
 Only use the guide on ordinary, non-sensitive windows. It can point to text that is not clickable. Verify each suggestion and handle sensitive operations yourself.
 
@@ -12,7 +14,7 @@ Only use the guide on ordinary, non-sensitive windows. It can point to text that
 
 **Explain** reads the selected window without proposing a click. On this Mac, it lists recognized labels with a small English and Chinese glossary. With a model, put a question in the request box first. You can also leave it blank for an overview.
 
-**Show me** and **Do it for me** use the same menu and recognition process. In the practice window, click the indicated button yourself or let Tuanzi jump onto it. The demo reads pixels rendered by the menu. It checks the actual button under each recognized position before pressing. The controls have no checkout, network or order system. On other apps the guide only proposes one target per scan.
+**Show me** and **Do it for me** use the same menu and recognition process. In the practice window, click the indicated button yourself or let Tuanzi jump onto it. Practice reads the live button titles and positions directly, so it works without Mac permissions or OCR. It checks the actual button under each position before pressing. The controls have no checkout, network or order system. On other apps the guide only proposes one target per scan.
 
 The included UI is English with Chinese menu labels. The practice menu recognizes common English and Chinese drink requests offline. Outside the practice window, offline mode works best for a unique, exact label. It cannot interpret unlabeled icons, images, videos or hidden text. If a third-party control is covered or ambiguous, bring the intended window forward and rescan. You can always press the button yourself.
 
@@ -22,14 +24,14 @@ The model receives text, never an image, through these new guide connections. Th
 
 | Choice | What it uses | Setup |
 | --- | --- | --- |
-| On this Mac | Apple Vision with local matching rules | Default. No network or account required for the practice menu. |
+| On this Mac | Live button labels, Accessibility and Apple Vision with local matching rules | Default. No network or account required for the practice menu. |
 | ChatGPT via Codex | Existing [official Codex CLI sign-in](https://developers.openai.com/codex/noninteractive/) | Run the official CLI’s `codex login` and select ChatGPT if needed. Uses that account’s allowance. The guide asks for structured text with shell access, apps and plugins switched off. It never reads the login file. |
 | Ollama | [Local API or Ollama Cloud](https://docs.ollama.com/cloud) | Open Ollama and select an installed model. Cloud entries use Ollama sign-in and may cost money. This path always asks for review, even for local models. |
 | Claude API | [Messages API](https://platform.claude.com/docs/en/api/messages/create) | Enter an Anthropic API key for this run. [Anthropic distinguishes product integrations from Claude plan logins](https://code.claude.com/docs/en/legal-and-compliance). |
 | Gemini API | [Google AI Studio API](https://ai.google.dev/gemini-api/docs/quickstart) | Enter an API key for this run. Check the provider’s usage and billing before sending. |
 | Copy to another AI | Manual handoff | Review the prompt, copy it into the chat you use, and paste its JSON answer back. This changes your clipboard. |
 
-Your API keys for Guide connections stay in process memory until quit. The older Chinese pet menu has its own settings and storage. It is separate from the guide. The fork has a separate profile at `~/Library/Application Support/Tuanzi Guide` and disables automatic neighbor discovery and update checks on startup. No microphone, general typing, background screen recording, or unattended control of third-party apps is provided by the guide.
+Your API keys for Guide connections stay in process memory until quit. The older Chinese pet menu has its own settings and storage. It is separate from the guide. The fork has a separate profile at `~/Library/Application Support/Tuanzi Guide` and keeps automatic update checks off. Neighbor discovery is opt-in via 允许串门 in the pet menu. No microphone, general typing, background screen recording, or unattended control of third-party apps is provided by the guide.
 
 ## What informed this design
 
@@ -51,6 +53,6 @@ From the project folder with Xcode command line tools and uv installed, run the 
 .venv/bin/python tuanzi_guide.py
 ```
 
-The build writes `dist/Tuanzi-Guide-Mac.zip` and records the local app path in `build/latest-app`. The smoke test uses temporary pet data and saves practice-window snapshots in `build/guide-smoke`. The optional `guide/test_window.sh` opens a disposable Cocoa window, tries a deliberately mismatched label, selects Lemon and verifies the visible change. Only run it from a terminal that already has Screen Recording and Accessibility access. The packaged app needs its own permission grants for real windows.
+The build writes `dist/Tuanzi-Guide-0.2.0-Mac.zip` and records the local app path in `build/latest-app`. The smoke test uses temporary pet data and saves practice-window snapshots in `build/guide-smoke`. The optional `guide/test_window.sh` opens a disposable Cocoa window, tries a deliberately mismatched label, selects Lemon and verifies the visible change. Only run it from a terminal that already has Screen Recording and Accessibility access. The packaged app needs its own permission grants for real windows.
 
 For the live demo, ask someone to choose a drink and shuffle the buttons. Show the offline mode first. Then choose an AI connection to handle a paraphrase and explain the review step. Distinguish the original cat from the new screen guidance, matching and click controls.
