@@ -5,7 +5,7 @@ from . import commands, tasks
 from .runner import Run
 import threading
 from PyQt6.QtCore import Qt,QRectF,QPoint,QPointF,QTimer,QEvent,QUrl
-from PyQt6.QtGui import QPixmap,QGuiApplication,QShortcut,QKeySequence,QDesktopServices
+from PyQt6.QtGui import QColor,QPainter,QGuiApplication,QShortcut,QKeySequence,QDesktopServices
 from PyQt6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QDialog,
                              QLineEdit,QPlainTextEdit,QStackedWidget,QCheckBox,QMessageBox,QSizePolicy)
 from .engine import (norm,GuideError,labels,native,offline,pressable,prompt,parse_answer,recheck,
@@ -99,13 +99,14 @@ class WindowPicker(QDialog):
 
 class Guide(QWidget):
     def __init__(self,pet,open_original,quit_app):
-        super().__init__(None, Qt.WindowType.Window|Qt.WindowType.WindowStaysOnTopHint|
-                         Qt.WindowType.WindowCloseButtonHint|Qt.WindowType.WindowTitleHint|
-                         Qt.WindowType.CustomizeWindowHint)
-        self.setWindowTitle("Tuanzi Guide 0.4   ·   团子")
+        super().__init__(None, Qt.WindowType.Tool|Qt.WindowType.WindowStaysOnTopHint|
+                         Qt.WindowType.FramelessWindowHint)
+        self.setObjectName('guidePanel')
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setWindowTitle("Tuanzi Guide 0.5   ·   团子")
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setStyleSheet(STYLE)
-        self.setFixedSize(376,495)
+        self.setFixedSize(380,358)
         self.pet=pet
         self.jobs=Dispatcher(self)
         self.service='offline'
@@ -135,105 +136,120 @@ class Guide(QWidget):
         self.performing=False
         self._active=False
         v=QVBoxLayout(self)
-        v.setContentsMargins(21,16,21,12)
-        v.setSpacing(0)
+        v.setContentsMargins(14,10,14,10)
+        v.setSpacing(6)
         top=QHBoxLayout()
-        cat=label()
-        cat.setPixmap(QPixmap(str(ASSETS/'cat.png')).scaled(46,46,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
-        top.addWidget(cat)
-        title=QVBoxLayout()
-        title.setSpacing(0)
-        title.addWidget(label('Tuanzi Guide','hero'))
-        title.addWidget(label('团子带路','sub'))
-        top.addLayout(title)
+        top.addWidget(label('团子 · 屏幕助手','hero'))
         top.addStretch()
-        self.connect_btn=button('Connections',self.connections,'link')
+        self.connect_btn=button('连接 · Connections',self.connections,'link')
         top.addWidget(self.connect_btn)
+        close=button('✕',self.close,'close')
+        close.setFixedSize(26,26)
+        close.setToolTip('关闭 · Close')
+        top.addWidget(close)
         v.addLayout(top)
-        v.addSpacing(13)
-        v.addWidget(divider())
-        v.addSpacing(13)
-        row=QHBoxLayout()
-        self.mode=button('Tea shop',lambda:self.select_source(None) if self.direct else self.direct_mode(),'link')
-        row.addWidget(self.mode)
-        row.addStretch()
-        self.source=button('Choose window…',self.toggle_source,'link')
-        row.addWidget(self.source)
-        v.addLayout(row)
-        self.source_name=label('Tea shop   /   Practice menu')
-        self.source_name.setFixedHeight(23)
-        selection=QHBoxLayout()
-        selection.addWidget(self.source_name,1)
-        self.describe=button("Explain",lambda:self.start(describe=True),"link")
-        self.describe.setToolTip("Read labels or ask the selected AI. No clicks.")
-        selection.addWidget(self.describe)
-        v.addLayout(selection)
-        v.addSpacing(14)
-        v.addWidget(label('WHAT DO YOU NEED?','caption'))
-        v.addSpacing(7)
         self.entry=QPlainTextEdit()
-        self.entry.setFixedHeight(66)
+        self.entry.setFixedHeight(62)
+        self.entry.setAccessibleName('Ask Tuanzi')
         self.entry.setTabChangesFocus(True)
-        self.entry.setPlaceholderText('Find a button or describe a goal…')
         self.entry.setPlainText(EXAMPLE)
         self.entry.installEventFilter(self)
         self.entry.textChanged.connect(self.edited)
         v.addWidget(self.entry)
-        v.addSpacing(6)
-        self.provider=button('On this Mac  ▾',self.connections,'link')
+        actions=QHBoxLayout()
+        actions.setSpacing(8)
+        self.main=button('Show me',self.primary,'primary')
+        self.main.setToolTip('回车执行 · Press Return')
+        self.second=button('Do it for me',self.secondary)
+        actions.addWidget(self.main,1)
+        actions.addWidget(self.second,1)
+        v.addLayout(actions)
         sourceRow=QHBoxLayout()
+        self.provider=button('On this Mac  ▾',self.connections,'link')
         sourceRow.addWidget(self.provider)
         sourceRow.addStretch()
         self.privacy=label('Offline','accent')
         sourceRow.addWidget(self.privacy)
         v.addLayout(sourceRow)
-        v.addSpacing(10)
         v.addWidget(divider())
-        v.addSpacing(13)
-        self.stage=label('PRACTICE','caption')
+        self.stage=label('','caption')
         v.addWidget(self.stage)
-        self.heading=label('Follow the cat','target')
-        self.heading.setFixedHeight(34)
+        self.heading=label('','target')
+        self.heading.setFixedHeight(23)
         v.addWidget(self.heading)
         self.detail=label('','sub',True)
-        self.detail.setFixedHeight(48)
+        self.detail.setFixedHeight(50)
         self.detail.setAlignment(Qt.AlignmentFlag.AlignTop|Qt.AlignmentFlag.AlignLeft)
         v.addWidget(self.detail)
         v.addStretch()
-        actions=QHBoxLayout()
-        actions.setSpacing(9)
-        self.main=button('Show me',self.primary,'primary')
-        self.second=button('Do it for me',self.secondary)
-        actions.addWidget(self.main,1)
-        actions.addWidget(self.second,1)
-        v.addLayout(actions)
-        v.addSpacing(8)
+        v.addWidget(divider())
+        selection=QHBoxLayout()
+        self.source_name=label('','sub')
+        self.source_name.setMinimumWidth(0)
+        self.source_name.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+        selection.addWidget(self.source_name,1)
+        self.describe=button('Explain',lambda:self.start(describe=True),'link')
+        self.describe.setToolTip('Read labels or ask the selected AI. No clicks.')
+        selection.addWidget(self.describe)
+        self.source=button('Choose window…',self.toggle_source,'link')
+        selection.addWidget(self.source)
+        v.addLayout(selection)
         bottom=QHBoxLayout()
-        self.reset_btn=button('Reset',self.fresh,'link')
-        bottom.addWidget(self.reset_btn)
+        bottom.setSpacing(2)
+        self.pet_menu=button('菜单 · Pet menu',lambda:self.old_menu(open_original),'link')
+        bottom.addWidget(self.pet_menu)
+        self.mode=button('Tea shop',lambda:self.select_source(None) if self.direct else self.direct_mode(),'link')
+        bottom.addWidget(self.mode)
+        bottom.addStretch()
         self.timer_clock=QTimer(self)
         self.timer_clock.timeout.connect(self.timer_tick)
         self.timer_button=button('',self.cancel_timer,'link')
         self.timer_button.setToolTip('Cancel timer')
         self.timer_button.hide()
         bottom.addWidget(self.timer_button)
-        bottom.addStretch()
-        self.pet_menu=button('Pet menu',lambda:self.old_menu(open_original),'link')
-        bottom.addWidget(self.pet_menu)
+        self.reset_btn=button('Reset',self.fresh,'link')
+        bottom.addWidget(self.reset_btn)
         bottom.addWidget(button('Quit',quit_app,'link'))
         v.addLayout(bottom)
         self.escape=QShortcut(QKeySequence('Escape'),self)
         self.escape.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self.escape.activated.connect(lambda:self.reset('Stopped.'))
         self.direct_mode()
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QColor(255,248,235,247))
+        p.setPen(QColor(232,200,160,230))
+        p.drawRoundedRect(self.rect().adjusted(1,1,-1,-1),16,16)
+
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton and self.windowHandle():
+            if self.windowHandle().startSystemMove():
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def ask_from_pet(self,goal):
+        # Keep the pet visible. Short launches shouldn't flash a second window.
+        self.direct_mode()
+        self.entry.setPlainText(goal)
+        self.primary()
+        task=self.task
+        if not task or task.ai or len(task.steps)!=1 or task.steps[0].kind not in ('app','web','search','videos'):
+            self.activate()
+            return
+        self.quick_launch=True
+        token=self.cancel
+        QTimer.singleShot(600,lambda:self.activate() if not token.is_set() and self.scanning else None)
+
     def direct_mode(self):
         self.direct=True
         self.window=None
         self.tea.hide()
         self.source.setText('Choose window…')
-        self.source_name.setText('Automatic   /   Active app')
+        self.source_name.setText('自动 · Active app')
         self.source_name.setToolTip('Name an open app or use the front window.')
-        self.entry.setPlaceholderText('Open Clock then click Stopwatch\nStart a timer for 3 mins')
+        self.entry.setPlaceholderText('想让我做什么？  Ask Tuanzi…\nOpen YouTube')
         self.entry.clear()
         self.reset()
         self.position_pair()
@@ -281,6 +297,8 @@ class Guide(QWidget):
                     return
             apps=tasks.applications()
             plan=tasks.local_plan(goal,apps)
+            if not plan and self.service!='offline' and SENSITIVE.search(goal):
+                raise GuideError('Please remove private details from your request.')
             if plan or (self.task_ai and self.service not in ('offline','handoff')):
                 Run(self,apps,plan).start()
                 return
@@ -307,7 +325,7 @@ class Guide(QWidget):
                         pass
                 return native('scan',**w)
             self.job(worker,self.scanned)
-        QTimer.singleShot(340,scan)
+        QTimer.singleShot(65,scan)
     def on_menu_close(self):
         self.reset('Practice menu closed. Press Show me to reopen it.')
     def old_menu(self,fn):
@@ -362,7 +380,7 @@ class Guide(QWidget):
         self.reset()
     def set_source(self,win):
         text=win['owner']+'   /   '+(win['title'] or 'Window '+str(win['id']))
-        self.source_name.setText(self.elide(text,246,self.source_name))
+        self.source_name.setText(self.elide(text,max(90,self.source_name.width()-4),self.source_name))
         self.source_name.setToolTip(text)
     def elide(self,text,width,widget):
         return widget.fontMetrics().elidedText(text,Qt.TextElideMode.ElideRight,width)
@@ -382,10 +400,16 @@ class Guide(QWidget):
         self.entry.setFocus()
         self.entry.moveCursor(self.entry.textCursor().MoveOperation.End)
     def position_pair(self):
-        geo=(self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        screen=self.pet.screen() if self.pet.isVisible() else self.screen()
+        geo=(screen or QGuiApplication.primaryScreen()).availableGeometry()
         y=geo.y()+max(36,(geo.height()-self.tea.height())//2)
         if self.window or self.direct:
-            self.move(geo.right()-self.width()-20,geo.y()+46)
+            r=self.pet.frameGeometry()
+            x=r.right()+12
+            if x+self.width()>geo.right():
+                x=r.left()-self.width()-12
+            self.move(max(geo.left(),min(x,geo.right()-self.width())),
+                      max(geo.top(),min(r.center().y()-self.height()//2,geo.bottom()-self.height())))
         else:
             total=self.width()+self.tea.width()+24
             x=geo.x()+max(2,(geo.width()-total)//2)
@@ -432,6 +456,7 @@ class Guide(QWidget):
         self.second.setVisible(bool(secondary))
     def reset(self,note=''):
         self.cancel.set()
+        self.quick_launch=False
         self.task=None
         self.cancel=threading.Event()
         self.step+=1
@@ -455,11 +480,11 @@ class Guide(QWidget):
         self.reset_btn.setVisible(True)
         self.reset_btn.setText('Reset')
         if self.direct:
-            self.source_name.setText('Automatic   /   Active app')
+            self.source_name.setText('自动 · Active app')
             self.mode.setText('Tea shop')
-            self.action('Do it','')
+            self.action('执行 · Do it  ↵','')
             hint='Describe your task. Return runs it. Stop cancels the next step.' if self.task_ai else 'Press Return to run. For complex requests, enable AI tasks in Connections.'
-            self.explain('READY','What should I do?',note or hint)
+            self.explain('准备好了 · READY','Tell me what to do',note or hint)
         elif self.window:
             self.action('Find on screen','Switch window')
             self.explain('SELECTED WINDOW','Find a control',note or 'Enter a visible label, or use Connections for an AI suggestion. Each press needs your approval.')
@@ -469,6 +494,7 @@ class Guide(QWidget):
     def failure(self,msg):
         self.reset()
         self.explain('PAUSED','Let’s try again',msg)
+        if not self.isVisible():self.activate()
     def primary(self):
         if self.session:
             self.press()
@@ -515,7 +541,20 @@ class Guide(QWidget):
         if not goal or len(goal)>240:
             self.failure('Enter a request of 1 to 240 characters.')
             return
-        if self.service!='offline' and SENSITIVE.search(goal):
+        # Explicit launch commands also work after visiting the tea shop or pinning a window.
+        if not describe and not self.direct and len(goal)<=240:
+            try:
+                local=tasks.local_plan(goal,tasks.applications())
+            except GuideError as e:
+                self.failure(str(e))
+                return
+            if local and local[0].kind in ('web','search','video','videos','app'):
+                self.direct_mode()
+                self.entry.setPlainText(goal)
+                self.start()
+                return
+        if self.service!='offline' and SENSITIVE.search(goal) and not (
+                self.direct and not describe and tasks.public_url(goal.split(' ',1)[-1])):
             self.failure('Please remove private details from your request.')
             return
         if self.direct:
@@ -670,7 +709,7 @@ class Guide(QWidget):
                     if self.direct and self.automatic:
                         self.action('Jumping…','Stop')
                         serial=self.step
-                        QTimer.singleShot(680,lambda:self.press() if self.session and self.step==serial else None)
+                        QTimer.singleShot(140 if self.task else 520,lambda:self.press() if self.session and self.step==serial else None)
             else:
                 self.detail.setText('Pointing only. Check this action and click it yourself if appropriate.')
             self.reset_btn.setVisible(True)
@@ -733,7 +772,7 @@ class Guide(QWidget):
                         self.reset()
                         self.entry.selectAll()
                         self.explain('ONE PRESS SENT',it.text,'Pressed in '+spec['owner']+'. Ready for your next command.')
-                QTimer.singleShot(210,sent)
+                QTimer.singleShot(30 if self.task else 180,sent)
             self.pointer.jump(landed)
         self.job(lambda:native('scan',controlsOnly=self.direct and self.automatic,**spec),verified)
     def jump_to_option(self,already_clicked):

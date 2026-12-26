@@ -227,6 +227,10 @@ func perform(_ req:Object)throws->Object {
         guard let pid=w["pid"] as? Int, let app=NSRunningApplication(processIdentifier:pid_t(pid)) else {throw Failure("Open the app first.")}
         if !app.isActive {app.activate(options:[])}
         return w
+    case "browser":
+        let url=URL(string:"https://example.com/")!
+        let bundle=NSWorkspace.shared.urlForApplication(toOpen:url).flatMap { Bundle(url:$0)?.bundleIdentifier }
+        return ["bundle":bundle ?? ""]
     case "windows": return ["windows":windows()]
     case "check": return try current(req,strict:true)
     case "ocr":

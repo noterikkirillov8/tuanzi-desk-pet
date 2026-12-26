@@ -1,5 +1,8 @@
 """Mac tasks. A provider can name actions, never scripts or coordinates."""
 from dataclasses import dataclass
+from collections.abc import Mapping
+from functools import lru_cache
+import time
 import json
 import plistlib
 from xml.parsers.expat import ExpatError
@@ -15,7 +18,9 @@ class Action:
     value:str
     app:str=''
 
-def applications():
+@lru_cache(maxsize=1)
+def _discover_apps(minute):
+    """Refresh once per minute, only when a command actually needs an app."""
     result={}
     for root in (Path('/System/Applications'),Path('/Applications'),Path.home()/'Applications',Path('/System/Applications/Utilities'),Path('/Applications/Utilities'),Path('/System/Library/CoreServices')):
         for path in root.glob('*.app'):
@@ -28,9 +33,25 @@ def applications():
                 result.setdefault(norm(path.stem),(str(path),info['CFBundleIdentifier']))
             except (OSError,ValueError,ExpatError,plistlib.InvalidFileException):
                 continue
-    for alias,name in [('chrome','google chrome'),('brave','brave browser'),('word','microsoft word'),('excel','microsoft excel'),('vs code','visual studio code')]:
+    for alias,name in [('chrome','google chrome'),('brave','brave browser'),('word','microsoft word'),('excel','microsoft excel'),('vs code','visual studio code'),
+                       ('vscode','visual studio code'),('edge','microsoft edge'),('calc','calculator'),
+                       ('text edit','textedit'),('system preferences','system settings'),('chat gpt','chatgpt')]:
         if name in result: result.setdefault(alias,result[name])
     return result
+
+class _InstalledApps(Mapping):
+    # Keep web commands on the fast path even on first launch.
+    def __getitem__(self,key):
+        return _discover_apps(int(time.monotonic()//60))[key]
+
+    def __iter__(self):
+        return iter(_discover_apps(int(time.monotonic()//60)))
+
+    def __len__(self):
+        return len(_discover_apps(int(time.monotonic()//60)))
+
+def applications():
+    return _InstalledApps()
 
 def public_url(value):
     v=value.strip()
@@ -40,15 +61,64 @@ def public_url(value):
     if urlsplit(url).hostname.endswith(('.local','.internal','.localhost','.lan')):return None
     return url
 
-def browser_action(g):
-    m=re.fullmatch(r'(?:open |go to |visit |browse to |play )?([^ ]+)',g,re.I)
-    if m and (url:=public_url(m[1])):return Action('web',url)
-    m=re.fullmatch(r'(?:google |search (?:the web |google )?for |look up )(.+)',g,re.I)
-    if m:return Action('search',m[1])
-    m=re.fullmatch(r'(?:play|watch|open|find|search for) (.+?) on youtube',g,re.I)
-    if not m:m=re.fullmatch(r'(?:search youtube for|play on youtube|youtube) (.+)',g,re.I)
-    if m:return Action('video' if g.lower().startswith(('play','watch','open')) else 'videos',m[1])
-    if norm(g) in ('youtube','open youtube','go to youtube'):return Action('web','https://www.youtube.com/')
+_SITES={
+    'youtube':'www.youtube.com', 'google':'www.google.com', 'gmail':'mail.google.com',
+    'github':'github.com', 'google drive':'drive.google.com', 'google docs':'docs.google.com',
+    'google maps':'maps.google.com', 'google sheets':'sheets.google.com',
+    'google calendar':'calendar.google.com', 'wikipedia':'www.wikipedia.org',
+    'reddit':'www.reddit.com', 'netflix':'www.netflix.com', 'instagram':'www.instagram.com',
+    'facebook':'www.facebook.com', 'twitter':'x.com', 'tiktok':'www.tiktok.com',
+    'twitch':'www.twitch.tv', 'chatgpt':'chatgpt.com', 'spotify':'open.spotify.com',
+    'bilibili':'www.bilibili.com', 'baidu':'www.baidu.com', 'bing':'www.bing.com',
+}
+_SITE_ALIASES={'git hub':'github','you tube':'youtube','yt':'youtube','youtbe':'youtube',
+               'youtub':'youtube','yotube':'youtube','youttube':'youtube','yuotube':'youtube',
+               'youtubee':'youtube','youtue':'youtube','youutube':'youtube','油管':'youtube',
+               '谷歌':'google','百度':'baidu','哔哩哔哩':'bilibili'}
+_BROWSERS={'chrome','google chrome','brave','brave browser','safari','firefox','edge','microsoft edge','arc','opera'}
+_OPEN=r'(?:open(?: up)?|launch|bring up|pull up|show(?: me)?|go to|navigate to|visit|browse to|start|opne|oen|opem|opn)'
+
+def _clean_request(g):
+    g=re.sub(r'^(?:(?:hey[, ]+)?tuanzi[,! ]+)?(?:(?:can|could|would|will) (?:you|u) )?(?:(?:please|pls|plz|just) )*','',g.strip(),flags=re.I)
+    g=re.sub(r'^(?:请|帮我|请帮我)?打开\s*','open ',g)
+    g=re.sub(r'^open(?=youtube$|yt$)','open ',g,flags=re.I)
+    # Preserve literal text and punctuation in URLs.
+    if re.match(r'^(?:type|write|enter) ',g,re.I):return g
+    g=re.sub(r'(?:,? (?:please|pls|plz|for me|real quick|right now|now))+[.!?。！？]*$','',g,flags=re.I)
+    if not re.search(r'://|[.][a-z]+[/?#]',g,re.I):
+        g=g.rstrip(' .!?。！？')
+    return g
+
+def browser_action(g,apps=None):
+    g=_clean_request(g)
+    browser=''
+    m=re.fullmatch(r'(.+) (?:in|with|using|on) (?:my |the )?([a-z ]+)',g,re.I)
+    if m and norm(m[2]) in _BROWSERS:
+        browser=norm(m[2])
+        if apps is None or browser not in apps: return None
+        g=m[1]
+    elif m and norm(m[2]) in ('browser','default browser'):
+        g=m[1]
+    link=re.fullmatch(r'(?:'+_OPEN+r' |play )?([^ ]+)',g,re.I)
+    if link and (url:=public_url(link[1])):return Action('web',url,browser)
+    key=re.sub('^'+_OPEN+r'\s+(?:the )?','',norm(g))
+    wants_site=bool(browser or re.search(r' (?:website|site|homepage|home page)$',key)
+                    or (m and norm(m[2]) in ('browser','default browser')))
+    key=re.sub(r' (?:website|site|homepage|home page)$','',key)
+    site=_SITE_ALIASES.get(key,key)
+    if site in _SITES:
+        # Keep website requests distinct from opening a like-named installed app.
+        if site not in ('youtube','google') and not wants_site and apps is not None and key in apps and re.match(r'^(?:open|launch|start) ',g,re.I):
+            return None
+        return Action('web','https://'+_SITES[site]+'/',browser)
+    yt=r'(?:you\s*tube|yt)'
+    if re.fullmatch(_OPEN+r' (?:the )?'+yt+r' app',g,re.I) and (apps is None or 'youtube' not in apps):
+        return Action('web','https://www.youtube.com/',browser)
+    m=re.fullmatch(r'(?:play|watch|open|find|search(?: for)?) (.+?) (?:on|in) '+yt,g,re.I)
+    if not m:m=re.fullmatch(r'(?:search '+yt+r'(?: for)?|play on '+yt+'|'+yt+r'|open '+yt+r' to search for) (.+)',g,re.I)
+    if m:return Action('video' if g.lower().startswith(('play','watch','open')) and 'to search for' not in g.lower() else 'videos',m[1],browser)
+    m=re.fullmatch(r'(?:google |search (?:the web |google )?(?:for )?|look up )(.+?)(?: on google)?',g,re.I)
+    if m:return Action('search',m[1],browser)
     return None
 
 def url_for(action):
@@ -60,15 +130,19 @@ def url_for(action):
     return 'https://www.youtube.com/results?search_query='+quote_plus(action.value)
 
 def local_plan(goal,apps):
-    chunks=re.split(r'\s*(?:,?\s+(?:and )?then\s+|\s+and\s+(?=(?:open|click|press|type|scroll|switch to|select|tap)\s))',goal,flags=re.I)
+    # A quoted draft containing "and click" is one text command.
+    split=r'\s*(?:,?\s+(?:and )?then\s+|\s+and\s+(?=(?:open|click|press|type|scroll|switch to|select|tap|search|play|watch|visit|launch)\s))'
+    chunks=re.split(split+r'(?=(?:[^"“”]*["“”][^"“”]*["“”])*[^"“”]*$)',goal,flags=re.I)
     plan=[]
     for g in chunks:
-        g=re.sub(r'^please\s+','',g.strip(),flags=re.I)
-        browser=browser_action(g)
+        g=_clean_request(g)
+        browser=browser_action(g,apps)
         if browser:
+            if browser.kind=='search' and plan and plan[-1].kind=='web' and plan[-1].value=='https://www.youtube.com/':
+                browser=Action('videos',browser.value,plan.pop().app)
             plan.append(browser)
             continue
-        m=re.fullmatch(r'(?:open|launch|switch to|bring up|show) (.+?)(?: app)?',g,re.I)
+        m=re.fullmatch(r'(?:'+_OPEN+r'|switch to) (?:the )?(.+?)(?: app)?',g,re.I)
         if m and (norm(m[1]) in apps or norm(m[1])+' app' in apps):
             key=norm(m[1])
             plan.append(Action('app',key if key in apps else key+' app'))

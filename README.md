@@ -4,7 +4,7 @@ Shenzhen hackathon branch based on **Tuanzi Desk Pet 2.8.10**. [Run the demo, co
 
 团子可以识别窗口里的文字，帮你找按钮。试试打乱茶单，输入「大杯珍珠奶茶，无糖，少冰」，看看团子能不能跳到正确的位置。体验菜单不会真的下单。
 
-Run `./build_guide.sh` to build this edition. The original project’s README follows.
+Right-click the pet and type a command in **Ask Tuanzi**. Try **open YouTube**. Open **屏幕助手 · Screen Guide** for AI connections or the practice menu. Run `./build_guide.sh` to build this edition. The original project’s README follows.
 
 ---
 

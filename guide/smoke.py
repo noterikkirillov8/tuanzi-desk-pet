@@ -24,8 +24,14 @@ def run(app,g):
             if step==21 and g.pointer.squash>.15:
                 g.pointer.grab().save(str(dest/'jump.png'))
             if step==0:
-                g.activate()
-                assert g.direct and not g.tea.isVisible()
+                assert g.direct and not g.tea.isVisible() and not g.isVisible()
+                g.pet_menu.click()
+                panel=next(w for w in app.topLevelWidgets() if w.isVisible() and w.windowTitle()=='团子 · 菜单')
+                panel.command.setText('start a timer for 3 mins')
+                panel.command.returnPressed.emit()
+                assert g.isVisible() and g.timer_clock.isActive()
+                g.timer_button.click()
+                g.grab().save(str(dest/'ask.png'))
                 g.entry.setPlainText("start a timer for 3 mins")
                 g.main.click()
                 assert g.timer_clock.isActive() and g.timer_button.text().startswith("3:00")

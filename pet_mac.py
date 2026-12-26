@@ -6777,6 +6777,18 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             text = self.input.text()
             self.input.clear()
             self.input.setFocus()
+            if guide_enabled and self.chat_core is core and len(text)<=240:
+                from guide import tasks
+                # Only unambiguous local app/site launches belong here. Keep ordinary chat intact.
+                if text.strip().casefold().startswith(("open ", "launch ", "visit ", "打开")):
+                    try:
+                        actions = tasks.local_plan(text, tasks.applications())
+                    except tasks.GuideError:
+                        actions = []
+                    if len(actions) == 1 and actions[0].kind in ("app", "web"):
+                        self.hide()
+                        desk_guide.ask_from_pet(text)
+                        return
             self.chat_core.send_chat(text)
 
         def append(self, text):
@@ -11720,6 +11732,26 @@ def run_qt(quiet: bool = False, uitest: bool = False):
                 head.addWidget(self.guide_btn)
             head.addWidget(self.close_btn)
             root.addLayout(head)
+            if guide_enabled:
+                ask = QHBoxLayout()
+                self.command = QLineEdit(self)
+                self.command.setMaxLength(240)
+                self.command.setAccessibleName("Ask Tuanzi")
+                self.command.setPlaceholderText("让团子帮忙 · Ask Tuanzi…")
+                self.command.setStyleSheet(
+                    "QLineEdit {background:#FFFCF6; color:#6B4A2B; "
+                    "placeholder-text-color:#977553; border:1px solid #E8C8A0; "
+                    "border-radius:12px; padding:7px 10px; font-size:13px; "
+                    "selection-background-color:#FFD3A0; selection-color:#533213;}"
+                    "QLineEdit:focus {border-color:#DE984F;}")
+                self.command.returnPressed.connect(self._ask)
+                ask.addWidget(self.command, 1)
+                run = QPushButton("执行 · Do it", self)
+                run.setStyleSheet("QPushButton {background:#FFC98F; padding:7px 12px; "
+                                  "border-color:#E9A663;} QPushButton:hover {background:#FFBA74;}")
+                run.clicked.connect(self._ask)
+                ask.addWidget(run)
+                root.addLayout(ask)
 
             self.stack = QStackedWidget(self)
             root.addWidget(self.stack, 1)
@@ -11727,6 +11759,15 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             self._buttons = []
             self._page_buttons = {}
             self.rebuild()
+
+        def _ask(self):
+            goal = self.command.text().strip()
+            if not goal:
+                self.command.setFocus()
+                return
+            self.command.clear()
+            self._close()
+            desk_guide.ask_from_pet(goal)
 
         def _show_guide(self):
             self._close()
@@ -12787,6 +12828,8 @@ def run_qt(quiet: bool = False, uitest: bool = False):
             panel_win.show()
             panel_win.raise_()
             panel_win.activateWindow()
+            if guide_enabled:
+                panel_win.command.setFocus()
         except Exception:
             try:
                 core.hint("菜单面板没打开…")
@@ -13050,8 +13093,10 @@ def run_qt(quiet: bool = False, uitest: bool = False):
         if "--guide-test" in sys.argv:
             from guide.smoke import run
             QTimer.singleShot(100, lambda: run(app, desk_guide))
-        else:
+        elif "--guide" in sys.argv:
             QTimer.singleShot(100, desk_guide.activate)
+        elif not quiet:
+            QTimer.singleShot(700, lambda: core.hint("右键找我 · Right-click to ask"))
 
     if uitest:
         out = _test_output_dir()

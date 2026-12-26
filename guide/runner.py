@@ -1,5 +1,6 @@
 """A cancellable, bounded sequence of native Mac actions."""
 import subprocess
+from urllib.parse import urlsplit
 import json
 import re
 import ssl
@@ -43,6 +44,8 @@ class Run:
         self.owner=''
         self.last=''
         self.last_selection=None
+        self.launched=False
+        self.pressed_window=None
 
     def later(self,fn,ms=0):
         def call():
@@ -57,10 +60,16 @@ class Run:
         self.later(self.next)
 
     def finish(self,note):
+        short=self.g.quick_launch is True
         self.g.reset()
+        if short:
+            if self.g.isVisible():self.g.hide()
+            self.g.pet.core.hint(note)
+            return
         self.g.entry.selectAll()
         self.g.entry.setFocus()
-        self.g.explain('TASK  /  %d STEPS'%len(self.history),'Done',note)
+        stage='TASK  /  %d STEP%s'%(len(self.history),'' if len(self.history)==1 else 'S')
+        self.g.explain(stage,'Done',note)
 
     def next(self):
         if self.token.is_set():return
@@ -82,23 +91,95 @@ class Run:
         g.job(plan,lambda a:self.later(lambda:self.act(a)))
 
     def record(self,note):
+        if self.token.is_set():return
         self.history.append([self.current.kind,self.current.value,note])
         self.last=note
-        self.later(self.next,160)
+        if not self.ai and not self.steps:
+            self.finish(note)
+        else:
+            self.later(self.next)
+
+    def dispatch(self,args,done):
+        # LaunchServices can take seconds on a cold launch. Keep Stop responsive.
+        def send():
+            if self.token.is_set():return False
+            try:
+                response=subprocess.run(['/usr/bin/open',*args],timeout=6,
+                                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                raise GuideError('macOS did not confirm the launch. Check the app before trying again.') from None
+            except OSError:
+                raise GuideError('Couldn’t contact macOS to open that destination.') from None
+            if response.returncode:
+                raise GuideError('macOS rejected the launch. Check the app or default browser.')
+            return True
+        def sent(ok):
+            if ok and not self.token.is_set():
+                self.launched=True
+                done()
+        self.g.job(send,sent)
 
     def launch(self,name,action_after=None):
         if name not in self.apps:raise GuideError('Open that app first.')
         path,self.bundle=self.apps[name]
-        if subprocess.run(['/usr/bin/open',path],timeout=4).returncode:raise GuideError('Couldn’t launch '+name)
         self.owner=name
-        self.g.pet.core.jump()
-        def ready():
+        self.items=[]
+        def sent():
+            self.g.pet.core.jump()
             if action_after:
                 self.act(action_after)
-            elif self.ai or self.steps:
-                self.observe('Opened '+name)
-            else:self.record('Opened '+name)
-        self.later(ready,650)
+            elif self.ai:
+                self.wait_for_app()
+            else:
+                # The next local step already waits for its own target. A separate
+                # scan here would read every button twice before the first press.
+                self.record('Asked macOS to open '+name+'.')
+        self.dispatch([path],sent)
+
+    def wait_for_app(self,n=0):
+        w=self.window()
+        if w:
+            self.owner=w['owner']
+            self.observe('Opened '+self.owner+'.',window=w)
+        elif n<14:
+            self.later(lambda:self.wait_for_app(n+1),min(240,50+n*25))
+        else:
+            raise GuideError('No supported window appeared. Open the intended window and try again.')
+
+    def browse(self,a,link):
+        if self.token.is_set():return
+        if a.app:
+            if a.app not in self.apps:raise GuideError('The requested browser is not installed.')
+            self.bundle=self.apps[a.app][1]
+            args=['-b',self.bundle,link]
+        else:
+            # Opening the URL directly uses the user's preferred HTTPS handler.
+            args=[link]
+            self.bundle=None
+        self.owner='Browser'
+        self.items=[]
+        def sent():
+            if not self.bundle:
+                try:self.bundle=native('browser').get('bundle')
+                except GuideError:pass
+            # /usr/bin/open confirms dispatch, not network access or playback.
+            # Never route a subsequent command into an unrelated front window.
+            if not self.bundle and self.steps and not self.steps[0].app and self.steps[0].kind in ('click','type','scroll'):
+                raise GuideError('Sent the link. Name the browser for the next step.')
+            if self.bundle:
+                try:
+                    w=self.window()
+                    if w:
+                        self.owner=w['owner']
+                        native('front',**w)
+                except GuideError:pass  # LaunchServices already accepted the URL.
+            host=urlsplit(link).hostname or 'the website'
+            destination=self.owner if self.owner!='Browser' else 'your browser'
+            if a.kind=='video' and 'results?' in link:
+                self.record('No video confirmed. Sent search results to '+destination+'.')
+            else:
+                self.record('Sent '+host+' to '+destination+'.')
+        self.dispatch(args,sent)
 
     def act(self,a):
         if self.token.is_set():return
@@ -118,50 +199,75 @@ class Run:
         if a.kind in ('web','search','videos','video'):
             if SENSITIVE.search(a.value) and a.kind!='web':raise GuideError('Remove sensitive details from the search.')
             url=tasks.url_for(a)
-            def browse(link):
-                if subprocess.run(['/usr/bin/open',link],timeout=4).returncode:raise GuideError('Couldn’t open the browser.')
-                self.bundle=None
-                self.owner='Browser'
-                self.items=[]
-                self.record('Opened search results.' if 'search?' in link or 'results?' in link else 'Opened the page in your browser.')
-            if a.kind=='video':g.job(lambda:video_url(url),browse)
-            else:browse(url)
+            if a.kind=='video':g.job(lambda:video_url(url),lambda link:self.browse(a,link))
+            else:self.browse(a,url)
             return
+        if self.owner=='Browser' and not self.bundle and not a.app:
+            raise GuideError('Name the destination app before continuing.')
+        if a.kind=='click' and not automatic(a.value):
+            raise GuideError('Please handle this action yourself in the app.')
+        if a.kind=='type' and (SENSITIVE.search(a.value) or a.value not in self.goal):
+            raise GuideError('Only non-sensitive literal text can be entered.')
         if a.app:
             if a.app not in self.apps:raise GuideError('App not found.')
             self.bundle=self.apps[a.app][1]
             if not self.window():
                 self.launch(a.app,tasks.Action(a.kind,a.value))
                 return
-        if a.kind=='click' and not automatic(a.value):
-            raise GuideError('Please handle this action yourself in the app.')
-        if a.kind=='type' and (SENSITIVE.search(a.value) or a.value not in self.goal):
-            raise GuideError('Only non-sensitive literal text can be entered.')
         self.focus()
 
-    def window(self):
-        windows=native('windows')['windows']
+    def window(self,windows=None):
+        if windows is None:windows=native('windows')['windows']
         return next((w for w in windows if not self.bundle or w['bundle']==self.bundle),None)
 
     def focus(self,n=0):
-        w=self.window()
+        windows=native('windows')['windows']
+        w=self.window(windows)
         if not w:
-            if n<5:self.later(lambda:self.focus(n+1),250);return
+            if n<14:self.later(lambda:self.focus(n+1),min(240,50+n*25));return
             raise GuideError('No supported window. Open the app and check Accessibility.')
         self.bundle=w['bundle']
         self.owner=w['owner']
         self.g.set_source(w)
+        # Bring the intended app forward once, then wait for its actual z-order
+        # instead of assuming a fixed sleep covers both cold and warm launches.
         native('front',**w)
-        self.later(lambda:self.execute(w),380)
+        self.later(lambda:self.ready(w),35 if windows[0]==w else 65)
+
+    def ready(self,requested,n=0):
+        windows=native('windows')['windows']
+        if windows and all(windows[0][k]==requested[k] for k in ('bundle','id','pid')):
+            self.execute(windows[0])
+        elif n<14:
+            self.later(lambda:self.ready(requested,n+1),70)
+        else:
+            raise GuideError('The target is not in front. Bring it forward and try again.')
 
     def execute(self,w):
         a=self.current
         if a.kind in ('type','scroll'):
             native(a.kind,argument=a.value,**w)
-            self.observe('Entered text without submitting.' if a.kind=='type' else 'Sent scroll '+a.value+'.')
+            note='Entered text without submitting.' if a.kind=='type' else 'Sent scroll '+a.value+'.'
+            if self.ai:self.observe(note)
+            else:self.record(note)
             return
         if a.kind!='click':raise GuideError('Unsupported step.')
-        self.g.job(lambda:native('scan',controlsOnly=True,**w),self.candidates)
+        self.scan_target(w)
+
+    def scan_target(self,w,n=0):
+        def scan():
+            try:return native('scan',controlsOnly=True,**w)
+            except GuideError:
+                if not self.launched or n>=3:raise
+                return None
+        def done(result):
+            if result is None or (self.launched and n<3 and
+                    not any(norm(i.text)==norm(self.current.value) for i in labels(result))):
+                self.later(lambda:self.scan_target(w,n+1),100*(n+1))
+                return
+            self.launched=False
+            self.candidates(result)
+        self.g.job(scan,done)
 
     def candidates(self,result):
         g=self.g
@@ -177,7 +283,8 @@ class Run:
         if item.selected is True and self.owner=='Clock':
             self.record(item.text+' is already selected.')
             return
-        g.spec=result['window']
+        self.pressed_window=result['window']
+        g.spec=self.pressed_window
         g.count=len(self.items)
         g.automatic=True
         g.present([(item,'Found in '+self.owner)])
@@ -190,12 +297,17 @@ class Run:
         g.session=False
         g.spec=None
         g.busy('Checking the result',self.owner)
-        self.later(lambda:self.observe('Pressed '+item.text+' in '+self.owner+'.'),340)
+        self.later(lambda:self.observe('Sent a press to '+item.text+' in '+self.owner+'.'))
 
-    def observe(self,note):
-        w=self.window()
+    def observe(self,note,window=None,n=0):
+        w=window or self.window()
+        verify=self.current.kind=='click' and self.last_selection is not None
+        if verify and w and self.pressed_window:
+            if any(w[k]!=self.pressed_window[k] for k in ('id','pid','bundle')):
+                raise GuideError('The target window changed. Couldn’t verify the selection.')
         if not w:
             self.items=[]
+            if verify:raise GuideError('The target window disappeared. Couldn’t verify the selection.')
             self.record(note+' No visible controls.')
             return
         def read():
@@ -203,9 +315,12 @@ class Run:
             except GuideError:return []
         def done(items):
             self.items=items
-            if self.current.kind=='click' and self.last_selection is not None:
+            if verify:
                 matched=[i for i in items if norm(i.text)==norm(self.current.value)]
-                if len(matched)!=1 or matched[0].selected==self.last_selection:
+                if len(matched)!=1 or matched[0].selected is None or matched[0].selected==self.last_selection:
+                    if n<2:
+                        self.later(lambda:self.observe(note,n=n+1),100*(n+1))
+                        return
                     raise GuideError('The selection did not change. Stopped before the next step.')
                 self.record('Verified '+matched[0].text+' in '+self.owner+'.')
                 return

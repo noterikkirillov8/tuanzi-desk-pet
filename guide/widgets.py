@@ -10,29 +10,34 @@ from .providers import PROVIDERS, cli_status, installed
 from .engine import GuideError, shareable, prompt, parse_answer, explain_prompt, parse_explanation
 
 STYLE="""
-QWidget {background:#1b1d21;color:#f1f1ee;font-family:".AppleSystemUIFont","PingFang SC";font-size:14px;}
-QLabel {background:transparent;}
-QLabel#hero {font-weight:650;font-size:22px;letter-spacing:-0.5px;}
-QLabel#sub {font-size:13px;color:#b5b8c0;}
-QLabel#caption {font-weight:600;font-size:11px;letter-spacing:1.0px;color:#b5b8c0;}
-QLabel#accent {font-size:13px;color:#fac590;font-weight:600;}
-QLabel#target {font-size:23px;font-weight:600;}
-QPushButton, QComboBox {background:#303339;padding:8px 12px;border-radius:8px;color:#f5f4f0;font-size:13px;font-weight:550;min-height:18px;}
-QPushButton:hover,QComboBox:hover{background:#41444b;}
-QPushButton:pressed{background:#4f535a;}
-QPushButton:disabled{background:#2b2d31;color:#777c83;}
-QPushButton#primary{background:#ffc17d;color:#291b0c;padding:10px 14px;font-size:14px;font-weight:650;}
-QPushButton#primary:hover{background:#ffd09d;}
-QPushButton#primary:pressed{background:#eda85b;}
-QPushButton#primary:disabled{background:#49392b;color:#bc946c;}
-QPushButton#link {background:transparent;color:#c2c6cf;padding:4px 5px;font-size:13px;}
-QPushButton#link:hover {color:#ffc889;background:#27292f;}
-QLineEdit,QPlainTextEdit,QListWidget {padding:9px 10px;font-size:14px;background:#111316;border:1px solid #373a3f; border-radius:8px;selection-background-color:#87532e;selection-color:white;}
-QLineEdit:focus,QPlainTextEdit:focus {border:1px solid #ebb36f;}
-QComboBox QAbstractItemView{background:#292b30;color:white;selection-background-color:#4c4e54;}
+QWidget {background:#FFF8EB;color:#6B4A2B;font-family:"PingFang SC",".AppleSystemUIFont";font-size:13px;}
+QWidget#guidePanel,QLabel,QCheckBox {background:transparent;}
+QLabel#hero {font-weight:650;font-size:16px;}
+QLabel#sub {font-size:13px;color:#835D39;}
+QLabel#caption {font-weight:600;font-size:11px;color:#99501D;}
+QLabel#accent {font-size:12px;color:#95501F;font-weight:600;}
+QLabel#target {font-size:17px;font-weight:600;}
+QPushButton,QComboBox {background:#FFF3DF;border:1px solid #F0D9B8;border-radius:12px;
+    padding:6px 10px;color:#6B4A2B;font-size:13px;min-height:18px;}
+QPushButton:hover,QComboBox:hover {background:#FFC98F;border-color:#F5A85C;}
+QPushButton:pressed {background:#F5A85C;}
+QPushButton:disabled {background:#FAEFDD;color:#AA9278;}
+QPushButton#primary {background:#FFC98F;border-color:#E9A663;color:#633710;font-size:14px;font-weight:650;}
+QPushButton#primary:hover {background:#FFBA74;}
+QPushButton#primary:pressed {background:#F5A85C;}
+QPushButton#primary:disabled {background:#FBE4C5;color:#916F4F;}
+QPushButton#link {background:transparent;color:#794D26;padding:3px 5px;border:0;border-radius:8px;}
+QPushButton#link:disabled {color:#AA9278;}
+QPushButton#link:hover {background:#FFE7C5;}
+QPushButton#close {padding:0;border-radius:12px;}
+QLineEdit,QPlainTextEdit,QListWidget {padding:7px 9px;font-size:14px;background:#FFFCF6;
+    border:1px solid #E8C8A0;border-radius:11px;selection-background-color:#FFD3A0;selection-color:#533213;
+    placeholder-text-color:#977553;}
+QLineEdit:focus,QPlainTextEdit:focus {border-color:#DE984F;}
+QComboBox QAbstractItemView{background:#FFF8EB;color:#6B4A2B;selection-background-color:#FFD3A0;selection-color:#533213;}
 QListWidget::item{padding:4px;}
-QListWidget::item:selected{background:#46494d;}
-QToolTip {color:white; background:#282b30;border:1px solid #555;padding:4px;}
+QListWidget::item:selected{background:#FFE7C5;color:#6B4A2B;}
+QToolTip {color:#593919;background:#FFF8EB;border:1px solid #E8C8A0;padding:4px;}
 """
 
 def label(text='',name='',wrap=False):
@@ -51,7 +56,7 @@ def button(text,slot,style=''):
 def divider():
     d=QFrame()
     d.setFixedHeight(1)
-    d.setStyleSheet('background:#393b42;')
+    d.setStyleSheet('background:#EFD9B9;')
     return d
 
 class Dispatcher(QObject):
